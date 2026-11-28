@@ -27,4 +27,12 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, Stri
             ORDER BY (p.alertThreshold - sb.onHand) DESC
             """)
     List<StockBalance> findLowStockBalances();
+
+    @Query("""
+            SELECT p, sb FROM Product p
+            LEFT JOIN StockBalance sb ON sb.productId = p.id
+            WHERE p.deleted = false
+              AND COALESCE(sb.onHand, 0) <= p.alertThreshold
+            """)
+    List<Object[]> findLowStockProductsWithBalances();
 }

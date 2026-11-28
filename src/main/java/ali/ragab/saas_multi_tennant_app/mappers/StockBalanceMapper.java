@@ -21,14 +21,23 @@ public class StockBalanceMapper {
     }
 
     public LowStockItemResponse toLowStockResponse(final StockBalance balance, final Product product) {
-        final int threshold = product.getAlertThreshold();
+        final int threshold = product.getAlertThreshold() != null ? product.getAlertThreshold() : 0;
+        final int onHand = balance != null ? balance.getOnHand() : 0;
         return LowStockItemResponse.builder()
-                .productId(balance.getProductId())
+                .productId(product.getId())
+                .sku(product.getReference())
+                .name(product.getName())
                 .productName(product.getName())
                 .productReference(product.getReference())
-                .onHand(balance.getOnHand())
+                .onHand(onHand)
+                .reorderPoint(threshold)
                 .alertThreshold(threshold)
-                .shortfall(threshold - balance.getOnHand())
+                .shortfall(threshold - onHand)
+                // Forecast fields — null until P5-T1
+                .daysOfCover(null)
+                .forecastDailyRate(null)
+                .trendPct(null)
+                .suggestedOrderQty(null)
                 .build();
     }
 }
