@@ -123,5 +123,14 @@ class StockMapperTest {
         assertEquals(3, response.getOnHand());
         assertEquals(10, response.getAlertThreshold());
         assertEquals(7, response.getShortfall()); // 10 - 3
+        // P1-T3 fields
+        assertEquals("SKU-001", response.getSku());
+        assertEquals("Test Product", response.getName());
+        assertEquals(10, response.getReorderPoint());
+        // Forecast fields null
+        assertNull(response.getDaysOfCover());
+        assertNull(response.getForecastDailyRate());
+        assertNull(response.getTrendPct());
+        assertNull(response.getSuggestedOrderQty());
     }
 }

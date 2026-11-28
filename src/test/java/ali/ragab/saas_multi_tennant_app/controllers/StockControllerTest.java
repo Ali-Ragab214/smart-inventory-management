@@ -6,6 +6,7 @@ import ali.ragab.saas_multi_tennant_app.exceptions.GlobalExceptionHandler;
 import ali.ragab.saas_multi_tennant_app.responses.StockBalanceResponse;
 import ali.ragab.saas_multi_tennant_app.responses.StockCountResponse;
 import ali.ragab.saas_multi_tennant_app.responses.StockMovementResponse;
+import ali.ragab.saas_multi_tennant_app.services.DashboardService;
 import ali.ragab.saas_multi_tennant_app.services.StockCountService;
 import ali.ragab.saas_multi_tennant_app.services.StockLedgerService;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,14 +30,16 @@ class StockControllerTest {
 
     private StockLedgerService stockLedgerService;
     private StockCountService stockCountService;
+    private DashboardService dashboardService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         stockLedgerService = mock(StockLedgerService.class);
         stockCountService = mock(StockCountService.class);
+        dashboardService = mock(DashboardService.class);
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new StockController(stockLedgerService, stockCountService))
+                .standaloneSetup(new StockController(stockLedgerService, stockCountService, dashboardService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
