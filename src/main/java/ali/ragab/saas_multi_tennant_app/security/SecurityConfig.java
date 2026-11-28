@@ -81,6 +81,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/stock/products/*/recompute-balance").hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
                         .requestMatchers(HttpMethod.GET, "/api/v1/stock/**").hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR", "SALES_OPERATOR", "USER")
                         .requestMatchers(HttpMethod.POST, "/api/v1/stock/**").hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR", "SALES_OPERATOR", "USER")
+
+                        // --- dashboard ---
+                        .requestMatchers(HttpMethod.GET, "/api/v1/dashboard/**").hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
                         .anyRequest().denyAll()
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(STATELESS))

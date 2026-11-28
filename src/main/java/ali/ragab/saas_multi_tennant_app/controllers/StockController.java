@@ -9,6 +9,7 @@ import ali.ragab.saas_multi_tennant_app.responses.LowStockItemResponse;
 import ali.ragab.saas_multi_tennant_app.responses.StockBalanceResponse;
 import ali.ragab.saas_multi_tennant_app.responses.StockCountResponse;
 import ali.ragab.saas_multi_tennant_app.responses.StockMovementResponse;
+import ali.ragab.saas_multi_tennant_app.services.DashboardService;
 import ali.ragab.saas_multi_tennant_app.services.StockCountService;
 import ali.ragab.saas_multi_tennant_app.services.StockLedgerService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -36,6 +37,7 @@ public class StockController {
 
     private final StockLedgerService stockLedgerService;
     private final StockCountService stockCountService;
+    private final DashboardService dashboardService;
 
     @PostMapping("/movements")
     @PreAuthorize("hasAnyAuthority('ROLE_COMPANY_ADMIN','ROLE_ADMINISTRATOR','ROLE_SALES_OPERATOR','ROLE_USER')")
@@ -85,9 +87,10 @@ public class StockController {
 
     @GetMapping("/low-stock")
     @PreAuthorize("hasAnyAuthority('ROLE_COMPANY_ADMIN','ROLE_ADMINISTRATOR')")
-    @Operation(summary = "Get products with low stock (on_hand <= alert_threshold)")
+    @Operation(summary = "Get products with low stock (on_hand <= alert_threshold)",
+            description = "Alias for /api/v1/dashboard/low-stock — returns the same data sorted by severity.")
     public ResponseEntity<List<LowStockItemResponse>> getLowStock() {
-        return ResponseEntity.ok(this.stockLedgerService.getLowStockItems());
+        return ResponseEntity.ok(this.dashboardService.getLowStockItems(null));
     }
 
     @PostMapping("/products/{id}/recompute-balance")
