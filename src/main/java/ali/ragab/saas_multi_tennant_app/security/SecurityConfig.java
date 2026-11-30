@@ -84,6 +84,16 @@ public class SecurityConfig {
 
                         // --- dashboard ---
                         .requestMatchers(HttpMethod.GET, "/api/v1/dashboard/**").hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
+
+                        // --- vendors: read (all roles) ---
+                        .requestMatchers(HttpMethod.GET, "/api/v1/vendors", "/api/v1/vendors/*")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR", "SALES_OPERATOR", "USER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/vendors/*/products")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR", "SALES_OPERATOR", "USER")
+                        // --- vendors: write + price-history + negotiation-profile (manager only) ---
+                        .requestMatchers("/api/v1/vendors/**")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
+
                         .anyRequest().denyAll()
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(STATELESS))
