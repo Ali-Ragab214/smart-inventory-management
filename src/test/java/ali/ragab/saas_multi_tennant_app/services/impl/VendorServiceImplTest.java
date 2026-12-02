@@ -11,6 +11,7 @@ import ali.ragab.saas_multi_tennant_app.exceptions.InvalidRequestException;
 import ali.ragab.saas_multi_tennant_app.mappers.VendorMapper;
 import ali.ragab.saas_multi_tennant_app.mappers.VendorProductMapper;
 import ali.ragab.saas_multi_tennant_app.repositories.ProductRepository;
+import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderLineRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.VendorNegotiationProfileRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.VendorProductRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.VendorRepository;
@@ -49,6 +50,7 @@ class VendorServiceImplTest {
     @Mock private VendorProductRepository vendorProductRepository;
     @Mock private VendorNegotiationProfileRepository negotiationProfileRepository;
     @Mock private ProductRepository productRepository;
+    @Mock private PurchaseOrderLineRepository purchaseOrderLineRepository;
 
     private VendorServiceImpl service;
 
@@ -59,6 +61,7 @@ class VendorServiceImplTest {
                 vendorProductRepository,
                 negotiationProfileRepository,
                 productRepository,
+                purchaseOrderLineRepository,
                 new VendorMapper(),
                 new VendorProductMapper()
         );
