@@ -94,6 +94,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/vendors/**")
                         .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
 
+                        // --- purchase orders (manager only) ---
+                        .requestMatchers("/api/v1/purchase-orders/**")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
+
                         .anyRequest().denyAll()
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(STATELESS))
