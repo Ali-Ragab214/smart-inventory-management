@@ -2,6 +2,7 @@ package ali.ragab.saas_multi_tennant_app.services.impl;
 
 import ali.ragab.saas_multi_tennant_app.common.PageResponse;
 import ali.ragab.saas_multi_tennant_app.entities.Product;
+import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderStatus;
 import ali.ragab.saas_multi_tennant_app.entities.Vendor;
 import ali.ragab.saas_multi_tennant_app.entities.VendorNegotiationProfile;
 import ali.ragab.saas_multi_tennant_app.entities.VendorProduct;
@@ -11,6 +12,7 @@ import ali.ragab.saas_multi_tennant_app.exceptions.InvalidRequestException;
 import ali.ragab.saas_multi_tennant_app.mappers.VendorMapper;
 import ali.ragab.saas_multi_tennant_app.mappers.VendorProductMapper;
 import ali.ragab.saas_multi_tennant_app.repositories.ProductRepository;
+import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderLineRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.VendorNegotiationProfileRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.VendorProductRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.VendorRepository;
@@ -43,6 +45,7 @@ public class VendorServiceImpl implements VendorService {
     private final VendorProductRepository vendorProductRepository;
     private final VendorNegotiationProfileRepository negotiationProfileRepository;
     private final ProductRepository productRepository;
+    private final PurchaseOrderLineRepository purchaseOrderLineRepository;
     private final VendorMapper vendorMapper;
     private final VendorProductMapper vendorProductMapper;
 
@@ -185,8 +188,23 @@ public class VendorServiceImpl implements VendorService {
                 .orElseThrow(() -> new EntityNotFoundException(
                         "Catalog entry not found for vendor " + vendorId + " and product " + productId));
 
-        // Returns catalog price + empty PO prices list (PO entities belong to P2-T2)
-        return vendorProductMapper.toPriceHistoryResponse(vp);
+        final List<VendorPriceHistoryResponse.PoPriceEntry> poPrices = purchaseOrderLineRepository
+                .findPriceHistory(vendorId, productId,
+                        List.of(PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.FINALIZED))
+                .stream()
+                .map(line -> VendorPriceHistoryResponse.PoPriceEntry.builder()
+                        .paidPrice(line.getUnitPrice())
+                        .currency(line.getPurchaseOrder().getCurrency())
+                        .poDate(line.getPurchaseOrder().getCreatedAt() != null
+                                ? line.getPurchaseOrder().getCreatedAt().toLocalDate()
+                                : null)
+                        .poReference(line.getPurchaseOrder().getReference())
+                        .build())
+                .toList();
+
+        final VendorPriceHistoryResponse response = vendorProductMapper.toPriceHistoryResponse(vp);
+        response.setPoPrices(poPrices);
+        return response;
     }
 
     // ── Negotiation Profile

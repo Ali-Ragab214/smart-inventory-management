@@ -2,6 +2,9 @@ package ali.ragab.saas_multi_tennant_app.services.impl;
 
 import ali.ragab.saas_multi_tennant_app.entities.MovementReason;
 import ali.ragab.saas_multi_tennant_app.entities.Product;
+import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrder;
+import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderLine;
+import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderStatus;
 import ali.ragab.saas_multi_tennant_app.entities.StockBalance;
 import ali.ragab.saas_multi_tennant_app.entities.StockMvt;
 import ali.ragab.saas_multi_tennant_app.entities.TypeMvt;
@@ -10,6 +13,8 @@ import ali.ragab.saas_multi_tennant_app.exceptions.InsufficientStockException;
 import ali.ragab.saas_multi_tennant_app.mappers.StockBalanceMapper;
 import ali.ragab.saas_multi_tennant_app.mappers.StockMvtMapper;
 import ali.ragab.saas_multi_tennant_app.repositories.ProductRepository;
+import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderLineRepository;
+import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.StockBalanceRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.StockMvtRepository;
 import ali.ragab.saas_multi_tennant_app.requests.StockMovementRequest;
@@ -46,6 +51,8 @@ class StockLedgerServiceImplTest {
     @Mock private StockMvtRepository stockMvtRepository;
     @Mock private StockBalanceRepository stockBalanceRepository;
     @Mock private ProductRepository productRepository;
+    @Mock private PurchaseOrderRepository purchaseOrderRepository;
+    @Mock private PurchaseOrderLineRepository purchaseOrderLineRepository;
     @Mock private StockMvtMapper stockMvtMapper;
     @Mock private StockBalanceMapper stockBalanceMapper;
     @Mock private ApplicationEventPublisher eventPublisher;
@@ -239,7 +246,16 @@ class StockLedgerServiceImplTest {
         @Test
         @DisplayName("Receipt creates IN movement with PURCHASE_RECEIPT reason")
         void receiptCreatesInMovement() {
+            final PurchaseOrder po = PurchaseOrder.builder()
+                    .id("po-1").reference("PO-2026-000001").status(PurchaseOrderStatus.FINALIZED).build();
+            final PurchaseOrderLine poLine = PurchaseOrderLine.builder()
+                    .id("pol-1").purchaseOrder(po).product(testProduct).quantity(50)
+                    .unitPrice(new BigDecimal("5.5000")).lineTotal(new BigDecimal("275.00"))
+                    .receivedQuantity(0).build();
             when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+            when(purchaseOrderRepository.findByIdAndDeletedFalse("po-1")).thenReturn(Optional.of(po));
+            when(purchaseOrderLineRepository.findByPurchaseOrderIdAndProductIdAndDeletedFalse("po-1", "prod-1"))
+                    .thenReturn(Optional.of(poLine));
             when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.of(testBalance));
             when(stockMvtRepository.save(any(StockMvt.class))).thenAnswer(inv -> {
                 StockMvt m = inv.getArgument(0);
@@ -269,6 +285,8 @@ class StockLedgerServiceImplTest {
             assertEquals("po-1", saved.getSourceId());
             assertEquals(new BigDecimal("5.50"), saved.getUnitCost());
             assertEquals(70, saved.getBalanceAfter()); // 50 + 20
+            assertEquals(20, poLine.getReceivedQuantity());
+            verify(purchaseOrderLineRepository).save(poLine);
         }
     }
 
