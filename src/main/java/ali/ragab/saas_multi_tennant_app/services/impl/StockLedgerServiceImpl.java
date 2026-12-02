@@ -4,14 +4,20 @@ import ali.ragab.saas_multi_tennant_app.common.PageResponse;
 import ali.ragab.saas_multi_tennant_app.config.TenantContext;
 import ali.ragab.saas_multi_tennant_app.entities.MovementReason;
 import ali.ragab.saas_multi_tennant_app.entities.Product;
+import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrder;
+import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderLine;
+import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderStatus;
 import ali.ragab.saas_multi_tennant_app.entities.StockBalance;
 import ali.ragab.saas_multi_tennant_app.entities.StockMvt;
 import ali.ragab.saas_multi_tennant_app.entities.TypeMvt;
 import ali.ragab.saas_multi_tennant_app.events.StockMovementPostedEvent;
 import ali.ragab.saas_multi_tennant_app.exceptions.InsufficientStockException;
+import ali.ragab.saas_multi_tennant_app.exceptions.InvalidRequestException;
 import ali.ragab.saas_multi_tennant_app.mappers.StockBalanceMapper;
 import ali.ragab.saas_multi_tennant_app.mappers.StockMvtMapper;
 import ali.ragab.saas_multi_tennant_app.repositories.ProductRepository;
+import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderLineRepository;
+import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.StockBalanceRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.StockMvtRepository;
 import ali.ragab.saas_multi_tennant_app.requests.StockMovementRequest;
@@ -45,6 +51,8 @@ public class StockLedgerServiceImpl implements StockLedgerService {
     private final StockMvtRepository stockMvtRepository;
     private final StockBalanceRepository stockBalanceRepository;
     private final ProductRepository productRepository;
+    private final PurchaseOrderRepository purchaseOrderRepository;
+    private final PurchaseOrderLineRepository purchaseOrderLineRepository;
     private final StockMvtMapper stockMvtMapper;
     private final StockBalanceMapper stockBalanceMapper;
     private final ApplicationEventPublisher eventPublisher;
@@ -101,6 +109,10 @@ public class StockLedgerServiceImpl implements StockLedgerService {
     @Transactional
     public StockMovementResponse receiveStock(final StockReceiptRequest request) {
         final Product product = findProductOrThrow(request.getProductId());
+
+        if (request.getPurchaseOrderId() != null && !request.getPurchaseOrderId().isBlank()) {
+            updatePurchaseOrderReceivedQuantity(request.getPurchaseOrderId(), product, request.getQuantity());
+        }
 
         // Lock the balance row
         final StockBalance balance = getOrCreateBalanceLocked(product.getId());
@@ -218,6 +230,22 @@ public class StockLedgerServiceImpl implements StockLedgerService {
                 .toList();
     }
 
+
+    private void updatePurchaseOrderReceivedQuantity(
+            final String purchaseOrderId, final Product product, final int quantity) {
+        final PurchaseOrder po = this.purchaseOrderRepository.findByIdAndDeletedFalse(purchaseOrderId)
+                .orElseThrow(() -> new EntityNotFoundException("Purchase order not found: " + purchaseOrderId));
+        if (po.getStatus() != PurchaseOrderStatus.FINALIZED) {
+            throw new IllegalStateException(
+                    "Cannot receive stock against purchase order in status " + po.getStatus());
+        }
+        final PurchaseOrderLine line = this.purchaseOrderLineRepository
+                .findByPurchaseOrderIdAndProductIdAndDeletedFalse(po.getId(), product.getId())
+                .orElseThrow(() -> new InvalidRequestException(
+                        "Product " + product.getReference() + " is not on purchase order " + po.getReference()));
+        line.setReceivedQuantity(line.getReceivedQuantity() + quantity);
+        this.purchaseOrderLineRepository.save(line);
+    }
 
     private Product findProductOrThrow(final String productId) {
         return this.productRepository.findByIdAndDeletedFalse(productId)
