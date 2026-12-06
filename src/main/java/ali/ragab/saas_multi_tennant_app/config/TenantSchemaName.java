@@ -33,4 +33,18 @@ public final class TenantSchemaName {
         }
         return "\"" + identifier.replace("\"", "\"\"") + "\"";
     }
+
+    public static String validateTenantSchema(final String schemaName) {
+        if (schemaName == null || schemaName.isBlank()) {
+            throw new InvalidRequestException("Tenant schema name is required");
+        }
+        if (!schemaName.startsWith(PREFIX)) {
+            throw new InvalidRequestException("Invalid tenant schema name: " + schemaName);
+        }
+        final String companyCode = schemaName.substring(PREFIX.length());
+        if (!VALID_COMPANY_CODE.matcher(companyCode).matches()) {
+            throw new InvalidRequestException("Invalid tenant schema name: " + schemaName);
+        }
+        return schemaName;
+    }
 }

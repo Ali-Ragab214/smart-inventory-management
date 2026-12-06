@@ -1,6 +1,10 @@
 package ali.ragab.saas_multi_tennant_app.services.impl;
 
+import ali.ragab.saas_multi_tennant_app.agents.common.AgentRunContext;
+import ali.ragab.saas_multi_tennant_app.agents.common.AgentType;
+import ali.ragab.saas_multi_tennant_app.agents.common.ApprovalStatus;
 import ali.ragab.saas_multi_tennant_app.common.PageResponse;
+import ali.ragab.saas_multi_tennant_app.entities.ApprovalRequest;
 import ali.ragab.saas_multi_tennant_app.entities.Product;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrder;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderLine;
@@ -11,6 +15,7 @@ import ali.ragab.saas_multi_tennant_app.entities.VendorProduct;
 import ali.ragab.saas_multi_tennant_app.exceptions.ConflictException;
 import ali.ragab.saas_multi_tennant_app.exceptions.InvalidRequestException;
 import ali.ragab.saas_multi_tennant_app.mappers.PurchaseOrderMapper;
+import ali.ragab.saas_multi_tennant_app.repositories.ApprovalRequestRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.ProductRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderLineRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderRepository;
@@ -24,6 +29,8 @@ import ali.ragab.saas_multi_tennant_app.responses.PurchaseOrderPriceHistoryRespo
 import ali.ragab.saas_multi_tennant_app.responses.PurchaseOrderResponse;
 import ali.ragab.saas_multi_tennant_app.responses.PurchaseOrderSummaryResponse;
 import ali.ragab.saas_multi_tennant_app.responses.VendorPriceHistoryResponse;
+import ali.ragab.saas_multi_tennant_app.services.AgentRunService;
+import ali.ragab.saas_multi_tennant_app.services.ApprovalService;
 import ali.ragab.saas_multi_tennant_app.services.PurchaseOrderNumberGenerator;
 import ali.ragab.saas_multi_tennant_app.services.PurchaseOrderService;
 import jakarta.persistence.EntityNotFoundException;
@@ -38,6 +45,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -45,6 +54,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -64,6 +74,10 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     private final VendorProductRepository vendorProductRepository;
     private final PurchaseOrderNumberGenerator numberGenerator;
     private final PurchaseOrderMapper purchaseOrderMapper;
+    private final AgentRunService agentRunService;
+    private final ApprovalService approvalService;
+    private final ApprovalRequestRepository approvalRequestRepository;
+    private final ObjectMapper objectMapper;
 
     @Override
     @Transactional(readOnly = true)
@@ -169,20 +183,68 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         if (po.getStatus() != PurchaseOrderStatus.DRAFT) {
             throw new IllegalStateException("Only DRAFT purchase orders can be submitted for approval");
         }
-        po.setStatus(PurchaseOrderStatus.PENDING_APPROVAL);
-        po.setRejectionReason(null);
-        final PurchaseOrder saved = purchaseOrderRepository.save(po);
+        final AgentRunContext ctx = agentRunService.startRunContext(AgentType.PURCHASE_ORDER, "PO_SUBMIT_FOR_APPROVAL");
+        try {
+            final JsonNode payload = objectMapper.valueToTree(Map.of(
+                    "purchaseOrderId", po.getId(),
+                    "reference", po.getReference(),
+                    "vendorId", po.getVendor().getId(),
+                    "total", po.getTotal(),
+                    "currency", po.getCurrency()
+            ));
+            agentRunService.logStep(
+                    ctx,
+                    "SUBMIT_PO_FOR_APPROVAL",
+                    payload,
+                    Map.of("status", PurchaseOrderStatus.PENDING_APPROVAL.name()),
+                    "SUCCESS",
+                    null,
+                    null
+            );
 
-        log.info("AUDIT PO_SUBMITTED_FOR_APPROVAL reference={} source={} actor={}",
-                saved.getReference(), saved.getSource(), currentActor());
+            final int approvalStep = ctx.currentStep() + 1;
+            final ApprovalRequest approval = approvalService.createApproval(
+                    AgentType.PURCHASE_ORDER,
+                    ctx.getRunId(),
+                    approvalStep,
+                    payload,
+                    po.getReasoning(),
+                    "PURCHASE_ORDER",
+                    po.getId()
+            );
 
-        return PurchaseOrderActionResponse.builder()
-                .purchaseOrderId(saved.getId())
-                .reference(saved.getReference())
-                .status(saved.getStatus())
-                .approvalId(saved.getApprovalId())
-                .message("Purchase order submitted for approval (ApprovalService integration pending P3-T1)")
-                .build();
+            agentRunService.logStep(
+                    ctx,
+                    "CREATE_APPROVAL_REQUEST",
+                    payload,
+                    Map.of("approvalId", approval.getId()),
+                    "SUCCESS",
+                    null,
+                    approval.getId()
+            );
+            agentRunService.markWaitingApproval(ctx.getRunId(), "Waiting approval for PO " + po.getReference());
+
+            po.setStatus(PurchaseOrderStatus.PENDING_APPROVAL);
+            po.setApprovalId(approval.getId());
+            po.setRejectionReason(null);
+            final PurchaseOrder saved = purchaseOrderRepository.save(po);
+
+            log.info("AUDIT PO_SUBMITTED_FOR_APPROVAL reference={} source={} approvalId={} actor={}",
+                    saved.getReference(), saved.getSource(), saved.getApprovalId(), currentActor());
+
+            return PurchaseOrderActionResponse.builder()
+                    .purchaseOrderId(saved.getId())
+                    .reference(saved.getReference())
+                    .status(saved.getStatus())
+                    .approvalId(saved.getApprovalId())
+                    .message("Purchase order submitted for approval")
+                    .build();
+        } catch (final RuntimeException ex) {
+            agentRunService.logStep(ctx, "SUBMIT_PO_FAILED", Map.of("purchaseOrderId", po.getId()),
+                    null, "FAILED", ex.getMessage(), null);
+            agentRunService.failRun(ctx.getRunId(), ex.getMessage());
+            throw ex;
+        }
     }
 
     @Override
@@ -197,10 +259,19 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 ? approvalId
                 : po.getApprovalId();
 
-        if (po.getSource() == PurchaseOrderSource.AGENT
-                && (effectiveApprovalId == null || effectiveApprovalId.isBlank())) {
-            throw new IllegalStateException(
-                    "Agent-created purchase orders cannot be approved without a valid ApprovalRequest");
+        if (po.getSource() == PurchaseOrderSource.AGENT) {
+            if (effectiveApprovalId == null || effectiveApprovalId.isBlank()) {
+                throw new IllegalStateException(
+                        "Agent-created purchase orders cannot be approved without a valid ApprovalRequest");
+            }
+            final ApprovalRequest approval = approvalRequestRepository.findByIdAndDeletedFalse(effectiveApprovalId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "ApprovalRequest not found for agent purchase order: " + effectiveApprovalId));
+            if (approval.getStatus() != ApprovalStatus.APPROVED) {
+                throw new IllegalStateException(
+                        "Agent-created purchase order requires APPROVED ApprovalRequest, but status is "
+                                + approval.getStatus());
+            }
         }
 
         final String actor = currentActor();
