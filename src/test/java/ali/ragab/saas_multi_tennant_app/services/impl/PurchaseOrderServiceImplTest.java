@@ -1,5 +1,9 @@
 package ali.ragab.saas_multi_tennant_app.services.impl;
 
+import ali.ragab.saas_multi_tennant_app.agents.common.AgentRunContext;
+import ali.ragab.saas_multi_tennant_app.agents.common.AgentType;
+import ali.ragab.saas_multi_tennant_app.agents.common.ApprovalStatus;
+import ali.ragab.saas_multi_tennant_app.entities.ApprovalRequest;
 import ali.ragab.saas_multi_tennant_app.entities.Product;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrder;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderSource;
@@ -8,6 +12,7 @@ import ali.ragab.saas_multi_tennant_app.entities.Vendor;
 import ali.ragab.saas_multi_tennant_app.entities.VendorProduct;
 import ali.ragab.saas_multi_tennant_app.exceptions.InvalidRequestException;
 import ali.ragab.saas_multi_tennant_app.mappers.PurchaseOrderMapper;
+import ali.ragab.saas_multi_tennant_app.repositories.ApprovalRequestRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.ProductRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderLineRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.PurchaseOrderRepository;
@@ -18,7 +23,10 @@ import ali.ragab.saas_multi_tennant_app.requests.PurchaseOrderLineRequest;
 import ali.ragab.saas_multi_tennant_app.requests.PurchaseOrderRequest;
 import ali.ragab.saas_multi_tennant_app.responses.PurchaseOrderActionResponse;
 import ali.ragab.saas_multi_tennant_app.responses.PurchaseOrderResponse;
+import ali.ragab.saas_multi_tennant_app.services.AgentRunService;
+import ali.ragab.saas_multi_tennant_app.services.ApprovalService;
 import ali.ragab.saas_multi_tennant_app.services.PurchaseOrderNumberGenerator;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,6 +51,9 @@ class PurchaseOrderServiceImplTest {
     @Mock private ProductRepository productRepository;
     @Mock private VendorProductRepository vendorProductRepository;
     @Mock private PurchaseOrderNumberGenerator numberGenerator;
+    @Mock private AgentRunService agentRunService;
+    @Mock private ApprovalService approvalService;
+    @Mock private ApprovalRequestRepository approvalRequestRepository;
 
     private PurchaseOrderServiceImpl service;
 
@@ -59,7 +70,11 @@ class PurchaseOrderServiceImplTest {
                 productRepository,
                 vendorProductRepository,
                 numberGenerator,
-                new PurchaseOrderMapper()
+                new PurchaseOrderMapper(),
+                agentRunService,
+                approvalService,
+                approvalRequestRepository,
+                new ObjectMapper()
         );
 
         activeVendor = Vendor.builder()
@@ -123,6 +138,10 @@ class PurchaseOrderServiceImplTest {
                 .build();
         when(purchaseOrderRepository.findByIdAndDeletedFalse("po-1")).thenReturn(Optional.of(po));
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(agentRunService.startRunContext(eq(AgentType.PURCHASE_ORDER), anyString()))
+                .thenReturn(new AgentRunContext("run-1", AgentType.PURCHASE_ORDER));
+        when(approvalService.createApproval(any(), anyString(), anyInt(), any(), any(), anyString(), anyString()))
+                .thenReturn(ApprovalRequest.builder().id("appr-1").build());
 
         final PurchaseOrderActionResponse submitted = service.submitForApproval("po-1");
         assertEquals(PurchaseOrderStatus.PENDING_APPROVAL, submitted.getStatus());
@@ -151,6 +170,8 @@ class PurchaseOrderServiceImplTest {
         assertThrows(IllegalStateException.class, () -> service.approve("po-agent", "  "));
 
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(approvalRequestRepository.findByIdAndDeletedFalse("appr-123"))
+                .thenReturn(Optional.of(ApprovalRequest.builder().id("appr-123").status(ApprovalStatus.APPROVED).build()));
         final PurchaseOrderResponse approved = service.approve("po-agent", "appr-123");
         assertEquals(PurchaseOrderStatus.APPROVED, approved.getStatus());
         assertEquals("appr-123", approved.getApprovalId());
