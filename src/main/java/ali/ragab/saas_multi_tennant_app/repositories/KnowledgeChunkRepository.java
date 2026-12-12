@@ -1,0 +1,27 @@
+package ali.ragab.saas_multi_tennant_app.repositories;
+
+import ali.ragab.saas_multi_tennant_app.entities.KnowledgeChunk;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.Repository;
+import org.springframework.data.repository.query.Param;
+import java.util.List;
+
+public interface KnowledgeChunkRepository extends Repository<KnowledgeChunk, String> {
+
+    @Query("""
+            SELECT c FROM KnowledgeChunk c
+            JOIN c.document d
+            WHERE d.id = :documentId
+              AND d.deleted = false
+            ORDER BY c.chunkIndex ASC
+            """)
+    List<KnowledgeChunk> findActiveByDocumentIdOrderByChunkIndexAsc(@Param("documentId") String documentId);
+
+    @Query("""
+            SELECT COUNT(c) FROM KnowledgeChunk c
+            JOIN c.document d
+            WHERE d.id = :documentId
+              AND d.deleted = false
+            """)
+    long countActiveByDocumentId(@Param("documentId") String documentId);
+}
