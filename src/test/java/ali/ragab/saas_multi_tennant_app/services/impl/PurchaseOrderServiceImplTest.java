@@ -3,9 +3,11 @@ package ali.ragab.saas_multi_tennant_app.services.impl;
 import ali.ragab.saas_multi_tennant_app.agents.common.AgentRunContext;
 import ali.ragab.saas_multi_tennant_app.agents.common.AgentType;
 import ali.ragab.saas_multi_tennant_app.agents.common.ApprovalStatus;
+import ali.ragab.saas_multi_tennant_app.config.TenantContext;
 import ali.ragab.saas_multi_tennant_app.entities.ApprovalRequest;
 import ali.ragab.saas_multi_tennant_app.entities.Product;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrder;
+import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderLine;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderSource;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderStatus;
 import ali.ragab.saas_multi_tennant_app.entities.Vendor;
@@ -28,11 +30,14 @@ import ali.ragab.saas_multi_tennant_app.services.ApprovalService;
 import ali.ragab.saas_multi_tennant_app.services.PurchaseOrderNumberGenerator;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -54,6 +59,7 @@ class PurchaseOrderServiceImplTest {
     @Mock private AgentRunService agentRunService;
     @Mock private ApprovalService approvalService;
     @Mock private ApprovalRequestRepository approvalRequestRepository;
+    @Mock private ApplicationEventPublisher eventPublisher;
 
     private PurchaseOrderServiceImpl service;
 
@@ -63,6 +69,8 @@ class PurchaseOrderServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        TenantContext.setCurrentTenant("test-tenant");
+        TransactionSynchronizationManager.setActualTransactionActive(true);
         service = new PurchaseOrderServiceImpl(
                 purchaseOrderRepository,
                 purchaseOrderLineRepository,
@@ -74,7 +82,8 @@ class PurchaseOrderServiceImplTest {
                 agentRunService,
                 approvalService,
                 approvalRequestRepository,
-                new ObjectMapper()
+                new ObjectMapper(),
+                eventPublisher
         );
 
         activeVendor = Vendor.builder()
@@ -87,12 +96,18 @@ class PurchaseOrderServiceImplTest {
                 .price(new BigDecimal("20.00")).build();
     }
 
+    @AfterEach
+    void clearTransactionContext() {
+        TransactionSynchronizationManager.setActualTransactionActive(false);
+        TenantContext.clearCurrentTenant();
+    }
+
     @Test
     @DisplayName("Create computes BigDecimal unitPrice (scale 4), lineTotal (scale 2), and subtotal/total")
     void createComputesBigDecimalTotals() {
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(activeVendor));
-        when(productRepository.findByIdAndDeletedFalse("p-1")).thenReturn(Optional.of(activeProduct1));
-        when(productRepository.findByIdAndDeletedFalse("p-2")).thenReturn(Optional.of(activeProduct2));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(activeVendor));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-1")).thenReturn(Optional.of(activeProduct1));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-2")).thenReturn(Optional.of(activeProduct2));
         when(vendorProductRepository.findByVendorIdAndProductIdAndDeletedFalse("v-1", "p-2"))
                 .thenReturn(Optional.of(VendorProduct.builder()
                         .vendor(activeVendor).product(activeProduct2)
@@ -136,7 +151,17 @@ class PurchaseOrderServiceImplTest {
                 .status(PurchaseOrderStatus.DRAFT).source(PurchaseOrderSource.MANUAL)
                 .subtotal(new BigDecimal("100.00")).total(new BigDecimal("100.00"))
                 .build();
+        po.addLine(PurchaseOrderLine.builder()
+                .id("line-1").product(activeProduct1).quantity(1)
+                .unitPrice(BigDecimal.TEN).lineTotal(BigDecimal.TEN).build());
         when(purchaseOrderRepository.findByIdAndDeletedFalse("po-1")).thenReturn(Optional.of(po));
+        when(purchaseOrderRepository.findByIdAndDeletedFalseForUpdate("po-1")).thenReturn(Optional.of(po));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-1")).thenReturn(Optional.of(activeProduct1));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(activeVendor));
+        when(purchaseOrderLineRepository.findSourceLineIds("po-1")).thenReturn(List.of("line-1"));
+        when(purchaseOrderLineRepository.lockSourceLine("line-1")).thenReturn(Optional.of("line-1"));
+        when(purchaseOrderLineRepository.findProductIdsByPurchaseOrderIdAndDeletedFalse("po-1"))
+                .thenReturn(List.of("p-1"));
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
         when(agentRunService.startRunContext(eq(AgentType.PURCHASE_ORDER), anyString()))
                 .thenReturn(new AgentRunContext("run-1", AgentType.PURCHASE_ORDER));
@@ -164,7 +189,7 @@ class PurchaseOrderServiceImplTest {
                 .status(PurchaseOrderStatus.PENDING_APPROVAL).source(PurchaseOrderSource.AGENT)
                 .subtotal(new BigDecimal("100.00")).total(new BigDecimal("100.00"))
                 .build();
-        when(purchaseOrderRepository.findByIdAndDeletedFalse("po-agent")).thenReturn(Optional.of(agentPo));
+        when(purchaseOrderRepository.findByIdAndDeletedFalseForUpdate("po-agent")).thenReturn(Optional.of(agentPo));
 
         assertThrows(IllegalStateException.class, () -> service.approve("po-agent", null));
         assertThrows(IllegalStateException.class, () -> service.approve("po-agent", "  "));
@@ -185,7 +210,7 @@ class PurchaseOrderServiceImplTest {
                 .status(PurchaseOrderStatus.PENDING_APPROVAL).source(PurchaseOrderSource.AGENT)
                 .subtotal(new BigDecimal("100.00")).total(new BigDecimal("100.00"))
                 .build();
-        when(purchaseOrderRepository.findByIdAndDeletedFalse("po-1")).thenReturn(Optional.of(po));
+        when(purchaseOrderRepository.findByIdAndDeletedFalseForUpdate("po-1")).thenReturn(Optional.of(po));
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
 
         final PurchaseOrderResponse rejected = service.rejectApproval("po-1", "Price too high");
@@ -203,7 +228,19 @@ class PurchaseOrderServiceImplTest {
                 .status(PurchaseOrderStatus.DRAFT).source(PurchaseOrderSource.MANUAL)
                 .subtotal(BigDecimal.TEN).total(BigDecimal.TEN)
                 .build();
+        draftPo.addLine(PurchaseOrderLine.builder()
+                .id("line-draft").product(activeProduct1).quantity(1)
+                .unitPrice(BigDecimal.TEN).lineTotal(BigDecimal.TEN).build());
         when(purchaseOrderRepository.findByIdAndDeletedFalse("po-draft")).thenReturn(Optional.of(draftPo));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-1")).thenReturn(Optional.of(activeProduct1));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(activeVendor));
+        when(purchaseOrderRepository.findByIdAndDeletedFalseForUpdate("po-draft"))
+                .thenReturn(Optional.of(draftPo));
+        when(purchaseOrderLineRepository.findSourceLineIds("po-draft")).thenReturn(List.of("line-draft"));
+        when(purchaseOrderLineRepository.lockSourceLine("line-draft"))
+                .thenReturn(Optional.of("line-draft"));
+        when(purchaseOrderLineRepository.findProductIdsByPurchaseOrderIdAndDeletedFalse("po-draft"))
+                .thenReturn(List.of("p-1"));
 
         // Cannot finalize directly from DRAFT
         assertThrows(IllegalStateException.class, () -> service.finalize("po-draft"));
@@ -213,7 +250,7 @@ class PurchaseOrderServiceImplTest {
                 .status(PurchaseOrderStatus.FINALIZED).source(PurchaseOrderSource.MANUAL)
                 .subtotal(BigDecimal.TEN).total(BigDecimal.TEN)
                 .build();
-        when(purchaseOrderRepository.findByIdAndDeletedFalse("po-fin")).thenReturn(Optional.of(finalizedPo));
+        when(purchaseOrderRepository.findByIdAndDeletedFalseForUpdate("po-fin")).thenReturn(Optional.of(finalizedPo));
 
         // Cannot cancel or submit or negotiate a FINALIZED PO
         assertThrows(IllegalStateException.class, () -> service.cancel("po-fin", "Too late"));

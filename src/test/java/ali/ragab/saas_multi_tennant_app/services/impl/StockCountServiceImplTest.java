@@ -1,11 +1,13 @@
 package ali.ragab.saas_multi_tennant_app.services.impl;
 
+import ali.ragab.saas_multi_tennant_app.config.TenantContext;
 import ali.ragab.saas_multi_tennant_app.entities.MovementReason;
 import ali.ragab.saas_multi_tennant_app.entities.Product;
 import ali.ragab.saas_multi_tennant_app.entities.StockBalance;
 import ali.ragab.saas_multi_tennant_app.entities.StockCount;
 import ali.ragab.saas_multi_tennant_app.entities.StockMvt;
 import ali.ragab.saas_multi_tennant_app.entities.TypeMvt;
+import ali.ragab.saas_multi_tennant_app.events.KnowledgeStockReportChangedEvent;
 import ali.ragab.saas_multi_tennant_app.mappers.StockCountMapper;
 import ali.ragab.saas_multi_tennant_app.repositories.ProductRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.StockBalanceRepository;
@@ -15,11 +17,13 @@ import ali.ragab.saas_multi_tennant_app.requests.StockCountRequest;
 import ali.ragab.saas_multi_tennant_app.responses.StockCountResponse;
 import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -50,6 +54,8 @@ class StockCountServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        TenantContext.setCurrentTenant("stock-test-tenant");
+        TenantContext.setCurrentSchema("tenant_stock_test");
         testProduct = Product.builder()
                 .id("prod-1")
                 .name("Test Product")
@@ -66,10 +72,15 @@ class StockCountServiceImplTest {
                 .build();
     }
 
+    @AfterEach
+    void clearTenantContext() {
+        TenantContext.clearCurrentTenant();
+    }
+
     @Test
     @DisplayName("Count with positive variance creates IN adjustment")
     void positiveVarianceCreatesInAdjustment() {
-        when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
         when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.of(testBalance));
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("sam"));
         when(stockMvtRepository.save(any(StockMvt.class))).thenAnswer(inv -> {
@@ -115,12 +126,16 @@ class StockCountServiceImplTest {
         // Verify count was saved
         verify(stockCountRepository).save(any(StockCount.class));
         assertEquals(5, response.getVariance());
+        verify(eventPublisher).publishEvent(new KnowledgeStockReportChangedEvent("stock-test-tenant", "prod-1"));
+        final InOrder lockOrder = inOrder(productRepository, stockBalanceRepository);
+        lockOrder.verify(productRepository).findByIdAndDeletedFalseForUpdate("prod-1");
+        lockOrder.verify(stockBalanceRepository).findByProductIdForUpdate("prod-1");
     }
 
     @Test
     @DisplayName("Count with negative variance creates OUT adjustment")
     void negativeVarianceCreatesOutAdjustment() {
-        when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
         when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.of(testBalance));
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("sam"));
         when(stockMvtRepository.save(any(StockMvt.class))).thenAnswer(inv -> {
@@ -158,7 +173,7 @@ class StockCountServiceImplTest {
     @Test
     @DisplayName("Count with zero variance creates no adjustment movement")
     void zeroVarianceNoAdjustment() {
-        when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
         when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.of(testBalance));
         when(auditorAware.getCurrentAuditor()).thenReturn(Optional.of("sam"));
         when(stockCountRepository.save(any(StockCount.class))).thenAnswer(inv -> {
@@ -190,7 +205,7 @@ class StockCountServiceImplTest {
     @Test
     @DisplayName("Product not found throws EntityNotFoundException")
     void productNotFoundThrows() {
-        when(productRepository.findByIdAndDeletedFalse("missing")).thenReturn(Optional.empty());
+        when(productRepository.findByIdAndDeletedFalseForUpdate("missing")).thenReturn(Optional.empty());
 
         final StockCountRequest request = StockCountRequest.builder()
                 .productId("missing")
