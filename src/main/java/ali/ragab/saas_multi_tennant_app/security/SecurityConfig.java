@@ -102,6 +102,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/approvals/**", "/api/v1/agent-runs/**")
                         .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
 
+                        // --- knowledge / RAG (manager only) ---
+                        .requestMatchers("/api/v1/knowledge/**")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
+
                         .anyRequest().denyAll()
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(STATELESS))
