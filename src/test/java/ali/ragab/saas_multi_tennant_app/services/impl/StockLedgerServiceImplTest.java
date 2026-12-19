@@ -8,6 +8,8 @@ import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderStatus;
 import ali.ragab.saas_multi_tennant_app.entities.StockBalance;
 import ali.ragab.saas_multi_tennant_app.entities.StockMvt;
 import ali.ragab.saas_multi_tennant_app.entities.TypeMvt;
+import ali.ragab.saas_multi_tennant_app.config.TenantContext;
+import ali.ragab.saas_multi_tennant_app.events.KnowledgeStockReportChangedEvent;
 import ali.ragab.saas_multi_tennant_app.events.StockMovementPostedEvent;
 import ali.ragab.saas_multi_tennant_app.exceptions.InsufficientStockException;
 import ali.ragab.saas_multi_tennant_app.mappers.StockBalanceMapper;
@@ -24,12 +26,14 @@ import ali.ragab.saas_multi_tennant_app.responses.StockBalanceResponse;
 import ali.ragab.saas_multi_tennant_app.responses.StockMovementResponse;
 import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -64,6 +68,8 @@ class StockLedgerServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        TenantContext.setCurrentTenant("stock-test-tenant");
+        TenantContext.setCurrentSchema("tenant_stock_test");
         testProduct = Product.builder()
                 .id("prod-1")
                 .name("Test Product")
@@ -80,6 +86,11 @@ class StockLedgerServiceImplTest {
                 .build();
     }
 
+    @AfterEach
+    void clearTenantContext() {
+        TenantContext.clearCurrentTenant();
+    }
+
     @Nested
     @DisplayName("postMovement")
     class PostMovement {
@@ -87,7 +98,7 @@ class StockLedgerServiceImplTest {
         @Test
         @DisplayName("IN movement increments balance and records balanceAfter")
         void inMovementIncrementsBalance() {
-            when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+            when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
             when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.of(testBalance));
             when(stockMvtRepository.save(any(StockMvt.class))).thenAnswer(inv -> {
                 StockMvt m = inv.getArgument(0);
@@ -121,12 +132,16 @@ class StockLedgerServiceImplTest {
 
             // Verify event was published
             verify(eventPublisher).publishEvent(any(StockMovementPostedEvent.class));
+            verify(eventPublisher).publishEvent(new KnowledgeStockReportChangedEvent("stock-test-tenant", "prod-1"));
+            final InOrder lockOrder = inOrder(productRepository, stockBalanceRepository);
+            lockOrder.verify(productRepository).findByIdAndDeletedFalseForUpdate("prod-1");
+            lockOrder.verify(stockBalanceRepository).findByProductIdForUpdate("prod-1");
         }
 
         @Test
         @DisplayName("OUT movement decrements balance")
         void outMovementDecrementsBalance() {
-            when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+            when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
             when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.of(testBalance));
             when(stockMvtRepository.save(any(StockMvt.class))).thenAnswer(inv -> {
                 StockMvt m = inv.getArgument(0);
@@ -155,7 +170,7 @@ class StockLedgerServiceImplTest {
         @DisplayName("OUT that would go negative throws InsufficientStockException")
         void outRejectsNegativeBalance() {
             testBalance.setOnHand(3);
-            when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+            when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
             when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.of(testBalance));
 
             final StockMovementRequest request = StockMovementRequest.builder()
@@ -173,7 +188,7 @@ class StockLedgerServiceImplTest {
         @DisplayName("COUNT_ADJUSTMENT OUT is allowed even when it would go negative")
         void countAdjustmentAllowsNegative() {
             testBalance.setOnHand(3);
-            when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+            when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
             when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.of(testBalance));
             when(stockMvtRepository.save(any(StockMvt.class))).thenAnswer(inv -> {
                 StockMvt m = inv.getArgument(0);
@@ -199,7 +214,7 @@ class StockLedgerServiceImplTest {
         @Test
         @DisplayName("Product not found throws EntityNotFoundException")
         void productNotFound() {
-            when(productRepository.findByIdAndDeletedFalse("missing")).thenReturn(Optional.empty());
+            when(productRepository.findByIdAndDeletedFalseForUpdate("missing")).thenReturn(Optional.empty());
 
             final StockMovementRequest request = StockMovementRequest.builder()
                     .productId("missing")
@@ -214,7 +229,7 @@ class StockLedgerServiceImplTest {
         @Test
         @DisplayName("Creates balance if none exists")
         void createsBalanceIfNone() {
-            when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+            when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
             when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.empty());
             when(stockBalanceRepository.save(any(StockBalance.class))).thenAnswer(inv -> inv.getArgument(0));
             when(stockMvtRepository.save(any(StockMvt.class))).thenAnswer(inv -> {
@@ -252,7 +267,7 @@ class StockLedgerServiceImplTest {
                     .id("pol-1").purchaseOrder(po).product(testProduct).quantity(50)
                     .unitPrice(new BigDecimal("5.5000")).lineTotal(new BigDecimal("275.00"))
                     .receivedQuantity(0).build();
-            when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+            when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
             when(purchaseOrderRepository.findByIdAndDeletedFalse("po-1")).thenReturn(Optional.of(po));
             when(purchaseOrderLineRepository.findByPurchaseOrderIdAndProductIdAndDeletedFalse("po-1", "prod-1"))
                     .thenReturn(Optional.of(poLine));
@@ -326,10 +341,10 @@ class StockLedgerServiceImplTest {
         @Test
         @DisplayName("Recomputes balance from ledger sums")
         void recomputesFromLedger() {
-            when(productRepository.findByIdAndDeletedFalse("prod-1")).thenReturn(Optional.of(testProduct));
+            when(productRepository.findByIdAndDeletedFalseForUpdate("prod-1")).thenReturn(Optional.of(testProduct));
             when(stockBalanceRepository.findByProductIdForUpdate("prod-1")).thenReturn(Optional.of(testBalance));
-            when(stockMvtRepository.sumInQuantityByProductId("prod-1")).thenReturn(100);
-            when(stockMvtRepository.sumOutQuantityByProductId("prod-1")).thenReturn(30);
+            when(stockMvtRepository.sumQuantityByProductIdAndType("prod-1", TypeMvt.IN)).thenReturn(100);
+            when(stockMvtRepository.sumQuantityByProductIdAndType("prod-1", TypeMvt.OUT)).thenReturn(30);
             when(stockMvtRepository.findAllByProductIdOrderByOccurredAtAsc("prod-1"))
                     .thenReturn(Collections.emptyList());
             when(stockBalanceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -341,6 +356,7 @@ class StockLedgerServiceImplTest {
             final ArgumentCaptor<StockBalance> captor = ArgumentCaptor.forClass(StockBalance.class);
             verify(stockBalanceRepository).save(captor.capture());
             assertEquals(70, captor.getValue().getOnHand()); // 100 - 30
+            verify(eventPublisher).publishEvent(new KnowledgeStockReportChangedEvent("stock-test-tenant", "prod-1"));
         }
     }
 

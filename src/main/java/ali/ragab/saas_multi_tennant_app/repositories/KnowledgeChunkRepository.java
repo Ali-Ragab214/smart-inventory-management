@@ -24,4 +24,13 @@ public interface KnowledgeChunkRepository extends Repository<KnowledgeChunk, Str
               AND d.deleted = false
             """)
     long countActiveByDocumentId(@Param("documentId") String documentId);
+
+    @Query("""
+            SELECT c.document.id, COUNT(c) FROM KnowledgeChunk c
+            JOIN c.document d
+            WHERE d.id IN :documentIds
+              AND d.deleted = false
+            GROUP BY c.document.id
+            """)
+    List<Object[]> countActiveByDocumentIds(@Param("documentIds") List<String> documentIds);
 }

@@ -25,7 +25,10 @@ public class RecordChunker {
                 line("Minimum order quantity", record.minimumOrderQuantity()),
                 line("Lead time days", record.leadTimeDays()),
                 line("Valid from", record.validFrom()),
-                line("Valid to", record.validTo())
+                line("Valid to", record.validTo()),
+                line("Catalog entry active", record.active()),
+                line("Product active", record.productActive()),
+                line("Product deleted", record.productDeleted())
         );
         return result(content, chunkIndex, KnowledgeSourceType.VENDOR_CATALOG,
                 record.vendorId(), record.sku(), record.validFrom());
@@ -52,10 +55,12 @@ public class RecordChunker {
         final String content = lines(
                 line("Product", record.productName()),
                 line("SKU", record.sku()),
-                line("Current quantity", record.currentQuantity()),
-                line("Reserved quantity", record.reservedQuantity()),
+                line("Unit", record.unitOfMeasure()),
+                line("On hand", record.currentQuantity()),
+                line("Reserved", record.reservedQuantity()),
                 line("Reorder level", record.reorderLevel()),
-                line("Report date", record.reportDate()),
+                line("Active", record.active()),
+                line("Week starting", record.reportDate()),
                 line("Reporting period", record.reportingPeriod())
         );
         return result(content, chunkIndex, KnowledgeSourceType.STOCK_REPORT,
@@ -122,7 +127,10 @@ public class RecordChunker {
             Integer minimumOrderQuantity,
             Integer leadTimeDays,
             LocalDate validFrom,
-            LocalDate validTo
+            LocalDate validTo,
+            Boolean active,
+            Boolean productActive,
+            Boolean productDeleted
     ) {
     }
 
@@ -142,9 +150,11 @@ public class RecordChunker {
     public record StockReportRecord(
             String productName,
             String sku,
+            String unitOfMeasure,
             Integer currentQuantity,
             Integer reservedQuantity,
             Integer reorderLevel,
+            Boolean active,
             LocalDate reportDate,
             String reportingPeriod
     ) {

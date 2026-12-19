@@ -11,6 +11,7 @@ import ali.ragab.saas_multi_tennant_app.entities.StockBalance;
 import ali.ragab.saas_multi_tennant_app.entities.StockMvt;
 import ali.ragab.saas_multi_tennant_app.entities.TypeMvt;
 import ali.ragab.saas_multi_tennant_app.events.StockMovementPostedEvent;
+import ali.ragab.saas_multi_tennant_app.events.KnowledgeStockReportChangedEvent;
 import ali.ragab.saas_multi_tennant_app.exceptions.InsufficientStockException;
 import ali.ragab.saas_multi_tennant_app.exceptions.InvalidRequestException;
 import ali.ragab.saas_multi_tennant_app.mappers.StockBalanceMapper;
@@ -60,7 +61,7 @@ public class StockLedgerServiceImpl implements StockLedgerService {
     @Override
     @Transactional
     public StockMovementResponse postMovement(final StockMovementRequest request) {
-        final Product product = findProductOrThrow(request.getProductId());
+        final Product product = findProductForUpdateOrThrow(request.getProductId());
 
         // Lock the balance row (or create one)
         final StockBalance balance = getOrCreateBalanceLocked(product.getId());
@@ -101,6 +102,7 @@ public class StockLedgerServiceImpl implements StockLedgerService {
 
         // Publish event (will be delivered after commit via @TransactionalEventListener)
         publishMovementEvent(saved, product.getId());
+        publishStockReportChanged(product.getId());
 
         return this.stockMvtMapper.toMovementResponse(saved);
     }
@@ -108,7 +110,7 @@ public class StockLedgerServiceImpl implements StockLedgerService {
     @Override
     @Transactional
     public StockMovementResponse receiveStock(final StockReceiptRequest request) {
-        final Product product = findProductOrThrow(request.getProductId());
+        final Product product = findProductForUpdateOrThrow(request.getProductId());
 
         if (request.getPurchaseOrderId() != null && !request.getPurchaseOrderId().isBlank()) {
             updatePurchaseOrderReceivedQuantity(request.getPurchaseOrderId(), product, request.getQuantity());
@@ -139,6 +141,7 @@ public class StockLedgerServiceImpl implements StockLedgerService {
         this.stockBalanceRepository.save(balance);
 
         publishMovementEvent(saved, product.getId());
+        publishStockReportChanged(product.getId());
 
         return this.stockMvtMapper.toMovementResponse(saved);
     }
@@ -159,19 +162,20 @@ public class StockLedgerServiceImpl implements StockLedgerService {
     @Override
     @Transactional
     public StockBalanceResponse recomputeBalance(final String productId) {
-        final Product product = findProductOrThrow(productId);
+        final Product product = findProductForUpdateOrThrow(productId);
 
         // Lock the balance row
         final StockBalance balance = getOrCreateBalanceLocked(productId);
 
         // Recompute from ledger
-        final int totalIn = this.stockMvtRepository.sumInQuantityByProductId(productId);
-        final int totalOut = this.stockMvtRepository.sumOutQuantityByProductId(productId);
+        final int totalIn = this.stockMvtRepository.sumQuantityByProductIdAndType(productId, TypeMvt.IN);
+        final int totalOut = this.stockMvtRepository.sumQuantityByProductIdAndType(productId, TypeMvt.OUT);
         final int computedOnHand = totalIn - totalOut;
 
         log.info("Recomputing balance for product {}: IN={}, OUT={}, computed={}, was={}",
                 productId, totalIn, totalOut, computedOnHand, balance.getOnHand());
 
+        final int previousOnHand = balance.getOnHand();
         balance.setOnHand(computedOnHand);
         this.stockBalanceRepository.save(balance);
 
@@ -187,6 +191,10 @@ public class StockLedgerServiceImpl implements StockLedgerService {
             m.setBalanceAfter(runningBalance);
         }
         this.stockMvtRepository.saveAll(movements);
+
+        if (previousOnHand != computedOnHand) {
+            publishStockReportChanged(productId);
+        }
 
         return this.stockBalanceMapper.toResponse(balance, product);
     }
@@ -252,6 +260,11 @@ public class StockLedgerServiceImpl implements StockLedgerService {
                 .orElseThrow(() -> new EntityNotFoundException("Product not found: " + productId));
     }
 
+    private Product findProductForUpdateOrThrow(final String productId) {
+        return this.productRepository.findByIdAndDeletedFalseForUpdate(productId)
+                .orElseThrow(() -> new EntityNotFoundException("Product not found: " + productId));
+    }
+
     private StockBalance getOrCreateBalanceLocked(final String productId) {
         return this.stockBalanceRepository.findByProductIdForUpdate(productId)
                 .orElseGet(() -> {
@@ -276,5 +289,10 @@ public class StockLedgerServiceImpl implements StockLedgerService {
                 .occurredAt(movement.getOccurredAt())
                 .tenantSchema(TenantContext.getCurrentSchema())
                 .build());
+    }
+
+    private void publishStockReportChanged(final String productId) {
+        this.eventPublisher.publishEvent(new KnowledgeStockReportChangedEvent(
+                TenantContext.requireTenant(), productId));
     }
 }

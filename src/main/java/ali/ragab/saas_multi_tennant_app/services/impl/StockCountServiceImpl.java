@@ -8,6 +8,7 @@ import ali.ragab.saas_multi_tennant_app.entities.StockCount;
 import ali.ragab.saas_multi_tennant_app.entities.StockMvt;
 import ali.ragab.saas_multi_tennant_app.entities.TypeMvt;
 import ali.ragab.saas_multi_tennant_app.events.StockMovementPostedEvent;
+import ali.ragab.saas_multi_tennant_app.events.KnowledgeStockReportChangedEvent;
 import ali.ragab.saas_multi_tennant_app.mappers.StockCountMapper;
 import ali.ragab.saas_multi_tennant_app.repositories.ProductRepository;
 import ali.ragab.saas_multi_tennant_app.repositories.StockBalanceRepository;
@@ -43,7 +44,7 @@ public class StockCountServiceImpl implements StockCountService {
     @Override
     @Transactional
     public StockCountResponse recordCount(final StockCountRequest request) {
-        final Product product = this.productRepository.findByIdAndDeletedFalse(request.getProductId())
+        final Product product = this.productRepository.findByIdAndDeletedFalseForUpdate(request.getProductId())
                 .orElseThrow(() -> new EntityNotFoundException("Product not found: " + request.getProductId()));
 
         // Lock balance row
@@ -88,6 +89,8 @@ public class StockCountServiceImpl implements StockCountService {
 
             adjustmentMovement = this.stockMvtRepository.save(adjustmentMovement);
             this.stockBalanceRepository.save(balance);
+            this.eventPublisher.publishEvent(new KnowledgeStockReportChangedEvent(
+                    TenantContext.requireTenant(), product.getId()));
 
             // Publish event
             this.eventPublisher.publishEvent(StockMovementPostedEvent.builder()

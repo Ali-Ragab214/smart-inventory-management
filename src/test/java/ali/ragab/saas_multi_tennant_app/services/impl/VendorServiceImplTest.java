@@ -1,6 +1,7 @@
 package ali.ragab.saas_multi_tennant_app.services.impl;
 
 import ali.ragab.saas_multi_tennant_app.common.PageResponse;
+import ali.ragab.saas_multi_tennant_app.config.TenantContext;
 import ali.ragab.saas_multi_tennant_app.entities.Product;
 import ali.ragab.saas_multi_tennant_app.entities.Vendor;
 import ali.ragab.saas_multi_tennant_app.entities.VendorNegotiationProfile;
@@ -24,12 +25,15 @@ import ali.ragab.saas_multi_tennant_app.responses.VendorProductResponse;
 import ali.ragab.saas_multi_tennant_app.responses.VendorResponse;
 import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 
@@ -51,11 +55,14 @@ class VendorServiceImplTest {
     @Mock private VendorNegotiationProfileRepository negotiationProfileRepository;
     @Mock private ProductRepository productRepository;
     @Mock private PurchaseOrderLineRepository purchaseOrderLineRepository;
+    @Mock private ApplicationEventPublisher eventPublisher;
 
     private VendorServiceImpl service;
 
     @BeforeEach
     void setUp() {
+        TenantContext.setCurrentTenant("test-tenant");
+        TransactionSynchronizationManager.setActualTransactionActive(true);
         service = new VendorServiceImpl(
                 vendorRepository,
                 vendorProductRepository,
@@ -63,8 +70,15 @@ class VendorServiceImplTest {
                 productRepository,
                 purchaseOrderLineRepository,
                 new VendorMapper(),
-                new VendorProductMapper()
+                new VendorProductMapper(),
+                eventPublisher
         );
+    }
+
+    @AfterEach
+    void clearTransactionContext() {
+        TransactionSynchronizationManager.setActualTransactionActive(false);
+        TenantContext.clearCurrentTenant();
     }
 
     @Test
@@ -100,7 +114,7 @@ class VendorServiceImplTest {
     @DisplayName("Update vendor allows keeping its own code")
     void updateVendorAllowsOwnCode() {
         Vendor existing = vendor("v-1", "VEND-1");
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(existing));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(existing));
         when(vendorRepository.findByCodeIgnoreCaseAndDeletedFalse("VEND-1")).thenReturn(Optional.of(existing));
         when(vendorRepository.save(existing)).thenReturn(existing);
 
@@ -115,7 +129,7 @@ class VendorServiceImplTest {
     void updateVendorDuplicateOtherCodeThrows() {
         Vendor existing = vendor("v-1", "VEND-1");
         Vendor other = vendor("v-2", "VEND-2");
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(existing));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(existing));
         when(vendorRepository.findByCodeIgnoreCaseAndDeletedFalse("VEND-2")).thenReturn(Optional.of(other));
 
         assertThrows(DuplicateResourceException.class, () -> service.update("v-1", vendorRequest("VEND-2")));
@@ -142,7 +156,7 @@ class VendorServiceImplTest {
     @DisplayName("Delete vendor soft-deletes via repository.delete")
     void deleteVendorSoftDeletes() {
         Vendor existing = vendor("v-1", "VEND-1");
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(existing));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(existing));
 
         service.delete("v-1");
 
@@ -162,8 +176,8 @@ class VendorServiceImplTest {
     void addVendorProductSucceeds() {
         Vendor v = vendor("v-1", "VEND-1");
         Product p = product("p-1", "SKU-1");
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(v));
-        when(productRepository.findByIdAndDeletedFalse("p-1")).thenReturn(Optional.of(p));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(v));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-1")).thenReturn(Optional.of(p));
         when(vendorProductRepository.findByVendorIdAndProductIdAndDeletedFalse("v-1", "p-1"))
                 .thenReturn(Optional.empty());
         when(vendorProductRepository.save(any(VendorProduct.class))).thenAnswer(inv -> {
@@ -186,8 +200,8 @@ class VendorServiceImplTest {
     void addDuplicateVendorProductThrows() {
         Vendor v = vendor("v-1", "VEND-1");
         Product p = product("p-1", "SKU-1");
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(v));
-        when(productRepository.findByIdAndDeletedFalse("p-1")).thenReturn(Optional.of(p));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(v));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-1")).thenReturn(Optional.of(p));
         when(vendorProductRepository.findByVendorIdAndProductIdAndDeletedFalse("v-1", "p-1"))
                 .thenReturn(Optional.of(VendorProduct.builder().id("vp-1").vendor(v).product(p).build()));
 
@@ -199,8 +213,7 @@ class VendorServiceImplTest {
     @Test
     @DisplayName("Add vendor product rejects missing or soft-deleted product")
     void addVendorProductMissingProductThrows() {
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(vendor("v-1", "VEND-1")));
-        when(productRepository.findByIdAndDeletedFalse("deleted-prod")).thenReturn(Optional.empty());
+        when(productRepository.findByIdAndDeletedFalseForUpdate("deleted-prod")).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class,
                 () -> service.addVendorProduct("v-1", vendorProductRequest("deleted-prod")));
@@ -217,9 +230,11 @@ class VendorServiceImplTest {
                 .currency("USD").leadTimeDays(3).minOrderQty(1).active(true)
                 .build();
 
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(v));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(v));
         when(vendorProductRepository.findByVendorIdAndProductIdAndDeletedFalse("v-1", "p-1"))
                 .thenReturn(Optional.of(vp));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-1")).thenReturn(Optional.of(p));
+        when(vendorProductRepository.findByIdAndDeletedFalseForUpdate("vp-1")).thenReturn(Optional.of(vp));
         when(vendorProductRepository.save(vp)).thenReturn(vp);
 
         VendorProductRequest req = VendorProductRequest.builder()
@@ -333,7 +348,9 @@ class VendorServiceImplTest {
     void addVendorProductRejectsInactiveVendor() {
         Vendor inactiveVendor = vendor("v-1", "VEND-1");
         inactiveVendor.setActive(false);
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(inactiveVendor));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-1"))
+                .thenReturn(Optional.of(product("p-1", "SKU-1")));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(inactiveVendor));
 
         assertThrows(ConflictException.class,
                 () -> service.addVendorProduct("v-1", vendorProductRequest("p-1")));
@@ -346,8 +363,8 @@ class VendorServiceImplTest {
         Vendor v = vendor("v-1", "VEND-1");
         Product inactiveProduct = product("p-1", "SKU-1");
         inactiveProduct.setActive(false);
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(v));
-        when(productRepository.findByIdAndDeletedFalse("p-1")).thenReturn(Optional.of(inactiveProduct));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(v));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-1")).thenReturn(Optional.of(inactiveProduct));
 
         assertThrows(ConflictException.class,
                 () -> service.addVendorProduct("v-1", vendorProductRequest("p-1")));
@@ -366,10 +383,12 @@ class VendorServiceImplTest {
                 .id("vp-1").vendor(v).product(oldProduct)
                 .unitPrice(new BigDecimal("10.0000")).currency("USD").minOrderQty(1).active(true).build();
 
-        when(vendorRepository.findByIdAndDeletedFalse("v-1")).thenReturn(Optional.of(v));
+        when(vendorRepository.findByIdAndDeletedFalseForUpdate("v-1")).thenReturn(Optional.of(v));
         when(vendorProductRepository.findByVendorIdAndProductIdAndDeletedFalse("v-1", "p-1"))
                 .thenReturn(Optional.of(vp));
-        when(productRepository.findByIdAndDeletedFalse("p-2")).thenReturn(Optional.of(newProduct));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-1")).thenReturn(Optional.of(oldProduct));
+        when(productRepository.findByIdAndDeletedFalseForUpdate("p-2")).thenReturn(Optional.of(newProduct));
+        when(vendorProductRepository.findByIdAndDeletedFalseForUpdate("vp-1")).thenReturn(Optional.of(vp));
         when(vendorProductRepository.findByVendorIdAndProductIdAndDeletedFalse("v-1", "p-2"))
                 .thenReturn(Optional.empty());
         when(vendorProductRepository.save(vp)).thenReturn(vp);

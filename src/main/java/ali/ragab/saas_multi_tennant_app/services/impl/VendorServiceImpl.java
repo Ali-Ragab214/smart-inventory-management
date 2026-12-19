@@ -6,6 +6,8 @@ import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderStatus;
 import ali.ragab.saas_multi_tennant_app.entities.Vendor;
 import ali.ragab.saas_multi_tennant_app.entities.VendorNegotiationProfile;
 import ali.ragab.saas_multi_tennant_app.entities.VendorProduct;
+import ali.ragab.saas_multi_tennant_app.config.TenantContext;
+import ali.ragab.saas_multi_tennant_app.events.KnowledgeVendorCatalogChangedEvent;
 import ali.ragab.saas_multi_tennant_app.exceptions.ConflictException;
 import ali.ragab.saas_multi_tennant_app.exceptions.DuplicateResourceException;
 import ali.ragab.saas_multi_tennant_app.exceptions.InvalidRequestException;
@@ -31,6 +33,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 import java.util.Optional;
@@ -48,6 +52,7 @@ public class VendorServiceImpl implements VendorService {
     private final PurchaseOrderLineRepository purchaseOrderLineRepository;
     private final VendorMapper vendorMapper;
     private final VendorProductMapper vendorProductMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
 
     @Override
@@ -60,7 +65,8 @@ public class VendorServiceImpl implements VendorService {
 
     @Override
     public VendorResponse update(final String id, final VendorRequest request) {
-        final Vendor vendor = findVendorOrThrow(id);
+        final Vendor vendor = vendorRepository.findByIdAndDeletedFalseForUpdate(id)
+                .orElseThrow(() -> new EntityNotFoundException("Vendor does not exist"));
         checkDuplicateVendorCode(request.getCode(), id);
 
         vendor.setName(request.getName());
@@ -76,7 +82,9 @@ public class VendorServiceImpl implements VendorService {
         }
         vendor.setNotes(request.getNotes());
 
-        return vendorMapper.toResponse(vendorRepository.save(vendor));
+        final Vendor saved = vendorRepository.save(vendor);
+        publishCatalogChanged(saved.getId());
+        return vendorMapper.toResponse(saved);
     }
 
     @Override
@@ -96,8 +104,10 @@ public class VendorServiceImpl implements VendorService {
 
     @Override
     public void delete(final String id) {
-        final Vendor vendor = findVendorOrThrow(id);
+        final Vendor vendor = vendorRepository.findByIdAndDeletedFalseForUpdate(id)
+                .orElseThrow(() -> new EntityNotFoundException("Vendor does not exist"));
         vendorRepository.delete(vendor); // soft-delete via @SQLDelete
+        publishCatalogChanged(vendor.getId());
     }
 
     // ── Vendor Product Catalog
@@ -114,11 +124,13 @@ public class VendorServiceImpl implements VendorService {
     @Override
     public VendorProductResponse addVendorProduct(final String vendorId, final VendorProductRequest request) {
         validateValidityDateRange(request);
-        final Vendor vendor = findVendorOrThrow(vendorId);
+        final Product product = productRepository.findByIdAndDeletedFalseForUpdate(request.getProductId())
+                .orElseThrow(() -> new EntityNotFoundException("Product does not exist"));
+        final Vendor vendor = vendorRepository.findByIdAndDeletedFalseForUpdate(vendorId)
+                .orElseThrow(() -> new EntityNotFoundException("Vendor does not exist"));
         if (!Boolean.TRUE.equals(vendor.getActive())) {
             throw new ConflictException("Cannot add catalog entry to an inactive vendor");
         }
-        final Product product = findProductOrThrow(request.getProductId());
         if (!Boolean.TRUE.equals(product.getActive())) {
             throw new ConflictException("Cannot add an inactive product to the vendor catalog");
         }
@@ -138,22 +150,39 @@ public class VendorServiceImpl implements VendorService {
                 .validTo(request.getValidTo())
                 .build();
 
-        return vendorProductMapper.toResponse(vendorProductRepository.save(vp));
+        final VendorProduct saved = vendorProductRepository.save(vp);
+        publishCatalogChanged(vendorId);
+        return vendorProductMapper.toResponse(saved);
     }
 
     @Override
     public VendorProductResponse updateVendorProduct(final String vendorId, final String productId,
                                                       final VendorProductRequest request) {
         validateValidityDateRange(request);
-        findVendorOrThrow(vendorId); // validate vendor exists
-        final VendorProduct vp = vendorProductRepository
+        final VendorProduct initial = vendorProductRepository
                 .findByVendorIdAndProductIdAndDeletedFalse(vendorId, productId)
                 .orElseThrow(() -> new EntityNotFoundException(
                         "Catalog entry not found for vendor " + vendorId + " and product " + productId));
+        final List<String> productIds = java.util.stream.Stream.of(initial.getProduct().getId(), request.getProductId())
+                .distinct().sorted().toList();
+        final List<Product> lockedProducts = new java.util.ArrayList<>();
+        for (final String lockedProductId : productIds) {
+            lockedProducts.add(productRepository.findByIdAndDeletedFalseForUpdate(lockedProductId)
+                    .orElseThrow(() -> new EntityNotFoundException("Product does not exist")));
+        }
+        final Vendor vendor = vendorRepository.findByIdAndDeletedFalseForUpdate(vendorId)
+                .orElseThrow(() -> new EntityNotFoundException("Vendor does not exist"));
+        final VendorProduct vp = vendorProductRepository.findByIdAndDeletedFalseForUpdate(initial.getId())
+                .orElseThrow(() -> new EntityNotFoundException("Catalog entry no longer exists"));
+        if (!vp.getVendor().getId().equals(vendor.getId()) || !productIds.contains(vp.getProduct().getId())) {
+            throw new ConflictException("Catalog entry changed while acquiring source locks");
+        }
 
         // If the request changes the product, check for duplicate and active state
         if (!productId.equals(request.getProductId())) {
-            final Product newProduct = findProductOrThrow(request.getProductId());
+            final Product newProduct = lockedProducts.stream()
+                    .filter(candidate -> candidate.getId().equals(request.getProductId())).findFirst()
+                    .orElseThrow(() -> new EntityNotFoundException("Product does not exist"));
             if (!Boolean.TRUE.equals(newProduct.getActive())) {
                 throw new ConflictException("Cannot assign an inactive product to the vendor catalog");
             }
@@ -175,7 +204,9 @@ public class VendorServiceImpl implements VendorService {
         vp.setValidFrom(request.getValidFrom());
         vp.setValidTo(request.getValidTo());
 
-        return vendorProductMapper.toResponse(vendorProductRepository.save(vp));
+        final VendorProduct saved = vendorProductRepository.save(vp);
+        publishCatalogChanged(vendorId);
+        return vendorProductMapper.toResponse(saved);
     }
 
     // ── Price History
@@ -260,6 +291,13 @@ public class VendorServiceImpl implements VendorService {
         if (existing.isPresent() && (excludedId == null || !existing.get().getId().equals(excludedId))) {
             throw new DuplicateResourceException("Vendor with code " + code + " already exists");
         }
+    }
+
+    private void publishCatalogChanged(final String vendorId) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Vendor catalog events must be published inside a transaction");
+        }
+        eventPublisher.publishEvent(new KnowledgeVendorCatalogChangedEvent(TenantContext.requireTenant(), vendorId));
     }
 
     private void validateValidityDateRange(final VendorProductRequest request) {
