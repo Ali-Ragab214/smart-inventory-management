@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
+import java.util.List;
 
 @Component
 @RequiredArgsConstructor
@@ -54,5 +55,16 @@ public class TenantSchemaResolver {
         } catch (final RuntimeException e) {
             throw new TenantResolutionException("Invalid tenant schema for tenant: " + tenantId, e);
         }
+    }
+
+    /** Keyset-pages active tenant identities from the public control plane; schemas are resolved separately. */
+    public List<String> findActiveTenantIdsAfter(final String afterId, final int batchSize) {
+        if (batchSize < 1 || batchSize > 1_000) {
+            throw new IllegalArgumentException("Tenant batch size must be between 1 and 1000");
+        }
+        return jdbcTemplate.queryForList(
+                "SELECT id FROM public.tenants WHERE status = ? AND deleted = false "
+                        + "AND id > COALESCE(?, '') ORDER BY id LIMIT ?",
+                String.class, TenantStatus.ACTIVE.name(), afterId, batchSize);
     }
 }
