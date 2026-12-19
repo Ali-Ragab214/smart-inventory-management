@@ -93,13 +93,14 @@ The repository is the **backend implementation** of this concept. It does not cl
 | Receipts, issues, physical counts, history, balance recompute | Implemented |
 | Low-stock dashboard query | Implemented |
 | Vendor management, vendor catalog, negotiation profile | Implemented |
-| Vendor paid-price history from purchase orders | Partial / planned |
-| Purchase orders, approval queue, agent audit trail | Planned |
-| RAG, LLM integration, forecasting, reorder, negotiation, anomaly agents | Planned |
+| Vendor paid-price history from purchase orders | Implemented |
+| Purchase orders, approval queue, agent audit trail | Implemented |
+| RAG foundation: ingestion, chunking, embeddings, pgvector, `/api/v1/knowledge/**` | Implemented |
+| RAG chat assistant, forecasting, reorder, negotiation, anomaly agents | Planned |
 | Frontend application | Not included |
 | Public demo deployment or demo video | Not available |
 
-The current test suite contains **171 tests** and passes with `0` failures, `0` errors, and `0` skipped when run with Docker available.
+The verified isolated suite contains **290 tests** (excluding `ApplicationTests`, which targets the local development database) and passes with `0` failures, `0` errors, and `0` skipped when run with Docker available.
 
 > **Scope note:** StockSavvy is currently an API-first backend. Swagger UI is the only browser interface in the repository. Features are listed as implemented only when the controller, service, persistence, and relevant tests exist.
 
@@ -439,7 +440,14 @@ The sections below reflect the code in this repository. A feature is listed as i
 - Pagination uses the shared `PageResponse<T>` contract.
 - Centralized error handling maps validation, authentication, authorization, missing resources, conflicts, unsupported media types, and method errors to JSON responses.
 - OpenAPI documentation includes a global Bearer authentication scheme.
-- The PostgreSQL image includes the `pgvector` extension, and common migration `V2` enables it. No vector search or embedding code exists yet.
+- The PostgreSQL image includes the `pgvector` extension (`pgvector/pgvector:pg17`), `common/V2__enable_pgvector.sql` enables `vector` once in `public`, and tenant migrations `V9`–`V10` provision schema-isolated RAG storage (`knowledge_documents`, `knowledge_chunks` with `public.vector(768)`, and `rag_queries`).
+
+#### RAG Knowledge Foundation (P4-T1)
+
+- **Ingestion & Chunking:** Managers can upload `CONTRACT` documents (`PDF`, `DOCX`, `TXT`, up to `10 MB`) via `/api/v1/knowledge/documents` (extracted with Apache Tika and split with `SectionChunker`), while `VENDOR_CATALOG`, `PURCHASE_ORDER_PRICE`, and weekly `STOCK_REPORT` sources are ingested automatically after commit via `RecordChunker`.
+- **Embeddings & Schema Isolation:** Uses Spring AI Ollama `EmbeddingModel` (`nomic-embed-text`, `app.rag.embedding-dimension: 768` locked to `public.vector(768)`). Changing the embedding dimension requires a new Flyway migration and full reindex (`POST /api/v1/knowledge/reindex`). Vector inserts/searches use schema-qualified `JdbcTemplate` queries validated via `TenantSchemaName` rather than Spring AI's single-schema `PgVectorStore`.
+- **Retrieval Logging & Reconciliation:** `SimilaritySearchService` logs retrieved chunk IDs, filters, latency, and model in `rag_queries`. `KnowledgeStockReportReconciliationScheduler` reconciles weekly stock reports (including deleted products) daily at `02:15 UTC`.
+- **Retention & Safety Policy:** Do not upload secrets or unnecessary personal data; uploads are capped at `10 MB`, soft-deleting a knowledge document removes its chunks, and failed re-ingestion preserves the previous `READY` chunks.
 
 #### Legacy stock movement reads
 
@@ -449,13 +457,11 @@ The sections below reflect the code in this repository. A feature is listed as i
 
 ### Planned Features
 
-These capabilities are **not implemented** in the repository today. No agent packages, LLM gateway, embedding pipeline, scheduler, approval entity, purchase-order entity, or audit-run model exists yet.
+These capabilities are **not yet implemented** in the repository today (no LLM chat/gateway, forecasting, reorder, negotiation, or anomaly agents exist yet).
 
 | Planned capability | Intended business value | Current state |
 |---|---|---|
-| **Purchase orders** | Represent supplier orders with lines, totals, statuses, and receipt linkage. | Planned; receipts currently store an optional `purchaseOrderId` as a source reference only. |
-| **Approval queue and agent audit trail** | Put a human approval boundary in front of spend and external messages, with replayable agent runs. | Planned. No approval or agent-run classes exist. |
-| **RAG foundation and grounded chat** | Ingest contracts and catalogs into pgvector, retrieve relevant passages, and answer questions with sources. | Planned. The `pgvector` extension is enabled, but no ingestion or retrieval code exists. |
+| **RAG retrieval & grounded chat (P4-T2)** | Retrieve relevant passages, query exact prices, and answer manager questions with citations. | Planned. Foundation ingestion, embeddings, vector search, and `rag_queries` logging (`P4-T1`) are implemented. |
 | **Demand Forecasting Agent** | Estimate future demand, days of cover, trend, and suggested reorder quantity from movement history. | Planned. Low-stock response fields are reserved but return `null`. |
 | **Reorder Agent** | Combine low-stock signals, forecasts, vendor terms, and lead times into a draft purchase order for human approval. | Planned; depends on purchase orders, forecasting, and approvals. |
 | **Supplier Negotiation Agent** | Run a bounded, multi-round negotiation grounded in vendor price history and contract terms, with human approval for outbound messages. | Planned. Only the vendor negotiation-profile storage exists. |
@@ -515,11 +521,12 @@ Do not treat the absence of screenshots as evidence that the API is incomplete; 
 | Boilerplate reduction | Lombok | Annotation processing configured in `pom.xml` |
 | Testing | JUnit 5, Mockito, MockMvc, Spring Security Test | Boot-managed test starters |
 | Integration testing | Testcontainers | 1.20.6, PostgreSQL 17 with pgvector |
+| AI / Document Parsing | Spring AI Ollama, Apache Tika | `spring-ai-bom` `2.0.3` (`nomic-embed-text`, 768 dims), Tika `3.4.0` |
 | Build | Maven Wrapper | Maven 3.10.0, wrapper 3.3.4 |
 | Local infrastructure | Docker Compose | PostgreSQL only; no application container |
 | Frontend | None | Swagger UI is the only browser interface |
 
-The `pgvector` extension is enabled by `src/main/resources/db/migration/common/V2__enable_pgvector.sql`, but vector search, embeddings, and RAG are not implemented. The extension is present as infrastructure for the planned RAG phase.
+The `pgvector` extension is enabled by `src/main/resources/db/migration/common/V2__enable_pgvector.sql`, and tenant-scoped RAG ingestion, chunking, embeddings, schema-qualified vector search, and `rag_queries` logging are implemented in `V9`/`V10` and `agents/rag/`. Grounded RAG chat (`P4-T2`) is planned next.
 
 ---
 
@@ -610,6 +617,7 @@ The application imports an optional local `.env` file and also reads standard en
 | `PLATFORM_ADMIN_EMAIL` | empty | Initial platform admin email |
 | `PLATFORM_ADMIN_PASSWORD` | empty | Initial platform admin password |
 | `TENANT_MIGRATIONS_ON_STARTUP` | `true` | Run pending tenant migrations on startup |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama base URL for `nomic-embed-text` (768-dim) embeddings |
 
 A minimal local `.env` can look like this. The `.env` file is gitignored.
 
@@ -697,6 +705,10 @@ Flyway runs automatically at startup. Common migrations are applied to `public`;
 | Tenant | `V4` | Adds low-stock dashboard indexes |
 | Tenant | `V5` | Creates vendors, vendor products, and vendor negotiation profiles |
 | Tenant | `V6` | Adds case-insensitive vendor-code uniqueness and additional check constraints |
+| Tenant | `V7` | Creates purchase orders, lines, and tenant-scoped PO sequence |
+| Tenant | `V8` | Creates `agent_runs`, `agent_run_logs`, and `approval_requests` |
+| Tenant | `V9` | Creates `knowledge_documents`, `knowledge_chunks` (`public.vector(768)`), and `rag_queries` |
+| Tenant | `V10` | Adds optimistic `version` and `ingestion_attempt_id` to `knowledge_documents` |
 
 Do not edit an already-applied migration. Add a new version instead. If you changed a migration locally after it was applied and see a checksum mismatch, reset the local volume (for disposable data) or use a Flyway repair workflow; do not rewrite migration history in a shared database.
 
@@ -841,6 +853,20 @@ These endpoints are read-only. The per-product response is intentionally smaller
 </details>
 
 <details>
+<summary><strong>Knowledge &amp; RAG ingestion</strong></summary>
+
+| Method | Path | Purpose | Access |
+|---|---|---|---|
+| POST | `/api/v1/knowledge/documents` | Upload and ingest a `CONTRACT` (`PDF`/`DOCX`/`TXT`, max 10 MB) | `ROLE_COMPANY_ADMIN`, `ROLE_ADMINISTRATOR` |
+| GET | `/api/v1/knowledge/documents` | List knowledge documents (`sourceType`, `vendorId`, `sku`, `page`, `size`) | `ROLE_COMPANY_ADMIN`, `ROLE_ADMINISTRATOR` |
+| GET | `/api/v1/knowledge/documents/{id}` | Get document metadata, status, error, and chunk count | `ROLE_COMPANY_ADMIN`, `ROLE_ADMINISTRATOR` |
+| DELETE | `/api/v1/knowledge/documents/{id}` | Delete chunks and soft-delete the document | `ROLE_COMPANY_ADMIN`, `ROLE_ADMINISTRATOR` |
+| POST | `/api/v1/knowledge/documents/{id}/reingest` | Re-chunk and re-embed a document safely | `ROLE_COMPANY_ADMIN`, `ROLE_ADMINISTRATOR` |
+| POST | `/api/v1/knowledge/reindex` | Reindex tenant knowledge sources (optional `sourceType`) | `ROLE_COMPANY_ADMIN`, `ROLE_ADMINISTRATOR` |
+
+</details>
+
+<details>
 <summary><strong>Dashboard</strong></summary>
 
 | Method | Path | Purpose | Access |
@@ -871,13 +897,13 @@ The mapped status codes include `400`, `401`, `403`, `404`, `405`, `409`, `415`,
 
 ## Testing
 
-Run the full suite with:
+Run the isolated verification suite against Testcontainers (`pgvector/pgvector:pg17`) with:
 
 ```bash
-./mvnw clean verify -DargLine='-Dapi.version=1.43'
+./mvnw -o -Daether.syncContext.named.factory=noop clean verify -Dtest=!ApplicationTests -DargLine='-Dapi.version=1.43'
 ```
 
-At the time of writing, this runs **171 tests** with `0` failures, `0` errors, and `0` skipped.
+At the time of writing, this runs **290 tests** with `0` failures, `0` errors, and `0` skipped (`ApplicationTests` is excluded so verification never touches the local development database).
 
 The test suite covers:
 
@@ -1022,10 +1048,10 @@ Before a production deployment, restrict CORS, disable verbose SQL logging, prot
 | Phase 1 | Append-only stock ledger, balances, receipts, issues, counts, history | Implemented |
 | Phase 1 | Low-stock dashboard query | Implemented |
 | Phase 2 | Vendor management and vendor catalog | Implemented |
-| Phase 2 | Vendor paid-price history from purchase orders | Pending purchase orders |
-| Phase 2 | Purchase orders and receipt linkage | Planned |
-| Phase 3 | Approval queue and agent audit trail | Planned |
-| Phase 4 | RAG foundation: ingestion, chunking, embeddings, pgvector retrieval | Planned |
+| Phase 2 | Vendor paid-price history from purchase orders | Implemented |
+| Phase 2 | Purchase orders and receipt linkage | Implemented |
+| Phase 3 | Approval queue and agent audit trail | Implemented |
+| Phase 4 | RAG foundation: ingestion, chunking, embeddings, pgvector retrieval | Implemented |
 | Phase 4 | Grounded chat / retrieval API | Planned |
 | Phase 5 | Demand Forecasting Agent | Planned |
 | Phase 6 | Reorder / Restock Automation Agent | Planned |
@@ -1034,7 +1060,7 @@ Before a production deployment, restrict CORS, disable verbose SQL logging, prot
 | Phase 9 | Aggregate dashboard, demo data, UI, and defense artifacts | Planned |
 | Cross-cutting | Manager/staff persona completion and richer role annotations | Planned |
 
-The sequencing follows a dependency chain: tenant isolation and the stock ledger must be trustworthy before forecasting, reordering, negotiation, or anomaly detection can be meaningful. Human approval is an architectural requirement for any agent that proposes spend or sends external messages; the current repository does not yet implement that approval layer.
+The sequencing follows a dependency chain: tenant isolation and the stock ledger must be trustworthy before forecasting, reordering, negotiation, or anomaly detection can be meaningful. Human approval is an architectural requirement implemented in Phase 3 (`ApprovalService` / `AgentRunService`) before any agent commits spend or sends external messages.
 
 ---
 
