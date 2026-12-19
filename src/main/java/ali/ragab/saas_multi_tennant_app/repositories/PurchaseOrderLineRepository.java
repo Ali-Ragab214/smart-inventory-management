@@ -14,6 +14,15 @@ public interface PurchaseOrderLineRepository extends JpaRepository<PurchaseOrder
     Optional<PurchaseOrderLine> findByPurchaseOrderIdAndProductIdAndDeletedFalse(
             String purchaseOrderId, String productId);
 
+    @Query(value = "SELECT id FROM purchase_order_lines WHERE purchase_order_id = :id AND deleted = false ORDER BY id", nativeQuery = true)
+    List<String> findSourceLineIds(@Param("id") String purchaseOrderId);
+
+    @Query("SELECT l.product.id FROM PurchaseOrderLine l WHERE l.purchaseOrder.id = :id AND l.deleted = false ORDER BY l.product.id")
+    List<String> findProductIdsByPurchaseOrderIdAndDeletedFalse(@Param("id") String purchaseOrderId);
+
+    @Query(value = "SELECT id FROM purchase_order_lines WHERE id = :id AND deleted = false FOR UPDATE", nativeQuery = true)
+    Optional<String> lockSourceLine(@Param("id") String id);
+
     @Query("SELECT l FROM PurchaseOrderLine l " +
             "JOIN FETCH l.purchaseOrder po " +
             "WHERE po.vendor.id = :vendorId " +
