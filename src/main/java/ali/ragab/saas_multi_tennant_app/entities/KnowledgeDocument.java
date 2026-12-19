@@ -8,6 +8,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -29,7 +30,7 @@ import java.time.LocalDate;
 @SuperBuilder
 @Entity
 @Table(name = "knowledge_documents")
-@SQLDelete(sql = "UPDATE knowledge_documents SET deleted = true WHERE id = ?")
+@SQLDelete(sql = "UPDATE knowledge_documents SET deleted = true, version = version + 1 WHERE id = ? AND version = ?")
 @SQLRestriction("deleted = false")
 //this entity represents the base Document that is ingested into the system, it can be a PDF, Word document, or any other type of document. It contains metadata about the document and its content.
 public class KnowledgeDocument extends AbstractEntity {
@@ -71,4 +72,11 @@ public class KnowledgeDocument extends AbstractEntity {
 
     @Column(name = "error", columnDefinition = "TEXT")
     private String error;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
+    @Column(name = "ingestion_attempt_id", length = 36)
+    private String ingestionAttemptId;
 }
