@@ -1,6 +1,7 @@
 package ali.ragab.saas_multi_tennant_app.repositories;
 
 import ali.ragab.saas_multi_tennant_app.entities.StockMvt;
+import ali.ragab.saas_multi_tennant_app.entities.TypeMvt;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -14,23 +15,14 @@ public interface StockMvtRepository extends JpaRepository<StockMvt, String>, Jpa
 
     Page<StockMvt> findAllByProductId(String productId, Pageable pageable);
 
-    // P1-T2: Sum of all IN movements for a product (for balance recompute)
+    // P1-T2: Sum of movements by type (IN/OUT) for a product (for balance recompute)
     @Query("""
             SELECT COALESCE(SUM(m.quantity), 0) FROM StockMvt m
             WHERE m.product.id = :productId
               AND m.deleted = false
-              AND m.typeMvt = ali.ragab.saas_multi_tennant_app.entities.TypeMvt.IN
+              AND m.typeMvt = :typeMvt
             """)
-    int sumInQuantityByProductId(@Param("productId") String productId);
-
-    // P1-T2: Sum of all OUT movements for a product (for balance recompute)
-    @Query("""
-            SELECT COALESCE(SUM(m.quantity), 0) FROM StockMvt m
-            WHERE m.product.id = :productId
-              AND m.deleted = false
-              AND m.typeMvt = ali.ragab.saas_multi_tennant_app.entities.TypeMvt.OUT
-            """)
-    int sumOutQuantityByProductId(@Param("productId") String productId);
+    int sumQuantityByProductIdAndType(@Param("productId") String productId, @Param("typeMvt") TypeMvt typeMvt);
 
     // P1-T2: Get all movements for a product ordered by occurred_at (for recompute with balance_after)
     @Query("""

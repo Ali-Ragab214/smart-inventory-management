@@ -7,6 +7,8 @@ import ali.ragab.saas_multi_tennant_app.common.PageResponse;
 import ali.ragab.saas_multi_tennant_app.entities.ApprovalRequest;
 import ali.ragab.saas_multi_tennant_app.entities.Product;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrder;
+import ali.ragab.saas_multi_tennant_app.config.TenantContext;
+import ali.ragab.saas_multi_tennant_app.events.KnowledgePurchaseOrderFinalizedEvent;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderLine;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderSource;
 import ali.ragab.saas_multi_tennant_app.entities.PurchaseOrderStatus;
@@ -44,6 +46,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -78,6 +82,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     private final ApprovalService approvalService;
     private final ApprovalRequestRepository approvalRequestRepository;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional(readOnly = true)
@@ -114,7 +119,14 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     @Override
     @Transactional
     public PurchaseOrderResponse create(final PurchaseOrderRequest request, final PurchaseOrderSource source) {
-        final Vendor vendor = vendorRepository.findByIdAndDeletedFalse(request.getVendorId())
+        final List<String> requestedProductIds = request.getLines().stream()
+                .map(PurchaseOrderLineRequest::getProductId).distinct().sorted().toList();
+        final List<Product> lockedProducts = new ArrayList<>();
+        for (final String productId : requestedProductIds) {
+            lockedProducts.add(productRepository.findByIdAndDeletedFalseForUpdate(productId)
+                    .orElseThrow(() -> new EntityNotFoundException("One or more products do not exist")));
+        }
+        final Vendor vendor = vendorRepository.findByIdAndDeletedFalseForUpdate(request.getVendorId())
                 .orElseThrow(() -> new EntityNotFoundException("Vendor does not exist"));
         if (!Boolean.TRUE.equals(vendor.getActive())) {
             throw new ConflictException("Cannot create purchase order for an inactive vendor");
@@ -145,7 +157,8 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 throw new InvalidRequestException("Duplicate product in purchase order lines: " + lineReq.getProductId());
             }
 
-            final Product product = productRepository.findByIdAndDeletedFalse(lineReq.getProductId())
+            final Product product = lockedProducts.stream()
+                    .filter(candidate -> candidate.getId().equals(lineReq.getProductId())).findFirst()
                     .orElseThrow(() -> new EntityNotFoundException("Product does not exist: " + lineReq.getProductId()));
             if (!Boolean.TRUE.equals(product.getActive())) {
                 throw new ConflictException("Cannot add inactive product to purchase order: " + product.getReference());
@@ -179,7 +192,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     @Override
     @Transactional
     public PurchaseOrderActionResponse submitForApproval(final String id) {
-        final PurchaseOrder po = findPoOrThrow(id);
+        final PurchaseOrder po = findPoForUpdate(id);
         if (po.getStatus() != PurchaseOrderStatus.DRAFT) {
             throw new IllegalStateException("Only DRAFT purchase orders can be submitted for approval");
         }
@@ -250,7 +263,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     @Override
     @Transactional
     public PurchaseOrderResponse approve(final String id, final String approvalId) {
-        final PurchaseOrder po = findPoOrThrow(id);
+        final PurchaseOrder po = findPoForUpdate(id);
         if (po.getStatus() != PurchaseOrderStatus.DRAFT && po.getStatus() != PurchaseOrderStatus.PENDING_APPROVAL) {
             throw new IllegalStateException("Purchase order cannot be approved from status " + po.getStatus());
         }
@@ -297,7 +310,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         if (reason == null || reason.isBlank()) {
             throw new InvalidRequestException("Rejection reason is required");
         }
-        final PurchaseOrder po = findPoOrThrow(id);
+        final PurchaseOrder po = findPoForUpdate(id);
         if (po.getStatus() != PurchaseOrderStatus.PENDING_APPROVAL && po.getStatus() != PurchaseOrderStatus.DRAFT) {
             throw new IllegalStateException("Purchase order cannot be rejected from status " + po.getStatus());
         }
@@ -321,7 +334,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         if (request.getTargetUnitPrice().compareTo(request.getWalkAwayUnitPrice()) > 0) {
             throw new InvalidRequestException("Target unit price must be less than or equal to walk-away unit price");
         }
-        final PurchaseOrder po = findPoOrThrow(id);
+        final PurchaseOrder po = findPoForUpdate(id);
         if (po.getStatus() != PurchaseOrderStatus.DRAFT) {
             throw new IllegalStateException("Only DRAFT purchase orders can start negotiation");
         }
@@ -345,7 +358,36 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     @Override
     @Transactional
     public PurchaseOrderResponse finalize(final String id) {
-        final PurchaseOrder po = findPoOrThrow(id);
+        final PurchaseOrder initial = findPoOrThrow(id);
+        final List<String> productIds = initial.getLines().stream()
+                .filter(line -> !Boolean.TRUE.equals(line.getDeleted()))
+                .map(line -> line.getProduct().getId()).distinct().sorted().toList();
+        if (productIds.isEmpty()) {
+            throw new IllegalStateException("Purchase order has no eligible lines to finalize");
+        }
+        for (final String productId : productIds) {
+            productRepository.findByIdAndDeletedFalseForUpdate(productId)
+                    .orElseThrow(() -> new IllegalStateException("Purchase order products changed or are no longer available"));
+        }
+        final Vendor lockedVendor = vendorRepository.findByIdAndDeletedFalseForUpdate(initial.getVendor().getId())
+                .orElseThrow(() -> new EntityNotFoundException("Vendor does not exist"));
+        final PurchaseOrder po = findPoForUpdate(id);
+        if (!po.getVendor().getId().equals(lockedVendor.getId())) {
+            throw new IllegalStateException("Purchase order vendor changed while acquiring source locks");
+        }
+        final List<String> lineIds = purchaseOrderLineRepository.findSourceLineIds(id).stream().sorted().toList();
+        for (final String lineId : lineIds) {
+            purchaseOrderLineRepository.lockSourceLine(lineId)
+                    .orElseThrow(() -> new IllegalStateException("Purchase order lines changed while acquiring source locks"));
+        }
+        if (!lineIds.equals(purchaseOrderLineRepository.findSourceLineIds(id).stream().sorted().toList())) {
+            throw new IllegalStateException("Purchase order lines changed while acquiring source locks");
+        }
+        final List<String> currentProductIds = purchaseOrderLineRepository
+                .findProductIdsByPurchaseOrderIdAndDeletedFalse(id).stream().distinct().sorted().toList();
+        if (!currentProductIds.equals(productIds)) {
+            throw new IllegalStateException("Purchase order lines changed while acquiring source locks");
+        }
         if (po.getStatus() != PurchaseOrderStatus.APPROVED && po.getStatus() != PurchaseOrderStatus.NEGOTIATING) {
             throw new IllegalStateException("Purchase order cannot be finalized from status " + po.getStatus());
         }
@@ -363,6 +405,10 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         po.setStatus(PurchaseOrderStatus.FINALIZED);
         po.setFinalizedAt(LocalDateTime.now());
         final PurchaseOrder saved = purchaseOrderRepository.save(po);
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Purchase order knowledge events must be published inside a transaction");
+        }
+        eventPublisher.publishEvent(new KnowledgePurchaseOrderFinalizedEvent(TenantContext.requireTenant(), saved.getId()));
 
         log.info("AUDIT PO_FINALIZED reference={} source={} actor={}",
                 saved.getReference(), saved.getSource(), currentActor());
@@ -375,7 +421,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         if (reason == null || reason.isBlank()) {
             throw new InvalidRequestException("Cancellation reason is required");
         }
-        final PurchaseOrder po = findPoOrThrow(id);
+        final PurchaseOrder po = findPoForUpdate(id);
         if (po.getStatus() == PurchaseOrderStatus.FINALIZED || po.getStatus() == PurchaseOrderStatus.CANCELLED) {
             throw new IllegalStateException("Purchase order cannot be cancelled from status " + po.getStatus());
         }
@@ -453,6 +499,11 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
 
     private PurchaseOrder findPoOrThrow(final String id) {
         return purchaseOrderRepository.findByIdAndDeletedFalse(id)
+                .orElseThrow(() -> new EntityNotFoundException("Purchase order does not exist"));
+    }
+
+    private PurchaseOrder findPoForUpdate(final String id) {
+        return purchaseOrderRepository.findByIdAndDeletedFalseForUpdate(id)
                 .orElseThrow(() -> new EntityNotFoundException("Purchase order does not exist"));
     }
 
