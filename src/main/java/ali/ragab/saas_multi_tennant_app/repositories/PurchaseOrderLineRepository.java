@@ -30,7 +30,7 @@ public interface PurchaseOrderLineRepository extends JpaRepository<PurchaseOrder
             "AND po.status IN :statuses " +
             "AND po.deleted = false " +
             "AND l.deleted = false " +
-            "ORDER BY po.createdAt DESC")
+            "ORDER BY COALESCE(po.finalizedAt, po.approvedAt, po.createdAt) DESC, po.createdAt DESC, l.id DESC")
     List<PurchaseOrderLine> findPriceHistory(
             @Param("vendorId") String vendorId,
             @Param("productId") String productId,

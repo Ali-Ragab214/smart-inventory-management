@@ -33,4 +33,12 @@ public interface KnowledgeChunkRepository extends Repository<KnowledgeChunk, Str
             GROUP BY c.document.id
             """)
     List<Object[]> countActiveByDocumentIds(@Param("documentIds") List<String> documentIds);
+
+    @Query("""
+            SELECT c FROM KnowledgeChunk c
+            JOIN FETCH c.document d
+            WHERE c.id IN :chunkIds
+              AND d.deleted = false
+            """)
+    List<KnowledgeChunk> findActiveByIdsWithDocument(@Param("chunkIds") List<String> chunkIds);
 }
