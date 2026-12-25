@@ -76,8 +76,13 @@ app:
     password: ${PLATFORM_ADMIN_PASSWORD:}
   tenant-migrations:
     migrate-on-startup: ${TENANT_MIGRATIONS_ON_STARTUP:true}
+  ai:
+    enabled: ${APP_AI_ENABLED:false}
   rag:
     embedding-dimension: 768
+    retrieval:
+      default-top-k: 8
+      min-similarity: 0.55
 
 springdoc:
   default-produces-media-type: application/json
