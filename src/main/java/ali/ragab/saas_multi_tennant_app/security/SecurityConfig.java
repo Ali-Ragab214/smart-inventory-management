@@ -106,6 +106,12 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/knowledge/**")
                         .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
 
+                        // --- AI chat: read-only assistant (all roles), history (manager only) ---
+                        .requestMatchers(HttpMethod.POST, "/api/v1/ai/chat")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR", "SALES_OPERATOR", "USER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/ai/chat/**")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
+
                         .anyRequest().denyAll()
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(STATELESS))

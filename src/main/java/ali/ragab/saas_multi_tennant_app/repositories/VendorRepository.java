@@ -32,4 +32,12 @@ public interface VendorRepository extends JpaRepository<Vendor, String> {
     Page<Vendor> findAllByDeletedFalse(Pageable pageable);
 
     Page<Vendor> findAllByActiveAndDeletedFalse(Boolean active, Pageable pageable);
+
+    @Query("SELECT v.id AS id, v.name AS name FROM Vendor v WHERE v.deleted = false")
+    List<VendorNameRow> findActiveVendorNames();
+
+    interface VendorNameRow {
+        String getId();
+        String getName();
+    }
 }
