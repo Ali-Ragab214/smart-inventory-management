@@ -83,6 +83,18 @@ app:
     retrieval:
       default-top-k: 8
       min-similarity: 0.55
+  forecast:
+    method: ${APP_FORECAST_METHOD:SES}
+    window-days: ${APP_FORECAST_WINDOW_DAYS:28}
+    min-history-days: ${APP_FORECAST_MIN_HISTORY_DAYS:14}
+    alpha: ${APP_FORECAST_ALPHA:0.3}
+    default-lead-time-days: ${APP_FORECAST_DEFAULT_LEAD_TIME_DAYS:7}
+    review-period-days: ${APP_FORECAST_REVIEW_PERIOD_DAYS:7}
+    cron: ${APP_FORECAST_CRON:0 0 2 * * *}
+    scheduler:
+      enabled: ${APP_FORECAST_SCHEDULER_ENABLED:true}
+    llm-explanation:
+      enabled: ${APP_FORECAST_LLM_EXPLANATION_ENABLED:false}
 
 springdoc:
   default-produces-media-type: application/json

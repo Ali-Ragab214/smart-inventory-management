@@ -112,6 +112,14 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/ai/chat/**")
                         .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
 
+                        // --- demand forecasts ---
+                        .requestMatchers(HttpMethod.POST, "/api/v1/forecasts/run")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/forecasts/products/*/history")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/forecasts", "/api/v1/forecasts/products/*/latest")
+                        .hasAnyRole("COMPANY_ADMIN", "ADMINISTRATOR", "SALES_OPERATOR", "USER")
+
                         .anyRequest().denyAll()
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(STATELESS))
