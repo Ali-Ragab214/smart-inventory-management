@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.util.List;
 
 public interface StockMvtRepository extends JpaRepository<StockMvt, String>, JpaSpecificationExecutor<StockMvt> {
@@ -32,4 +33,27 @@ public interface StockMvtRepository extends JpaRepository<StockMvt, String>, Jpa
             ORDER BY m.occurredAt ASC
             """)
     List<StockMvt> findAllByProductIdOrderByOccurredAtAsc(@Param("productId") String productId);
+
+    // forecast=> Daily OUT SALE demand aggregation for forecasting (excludes COUNT_ADJUSTMENT, DAMAGE, MANUAL_ADJUSTMENT, etc.)
+    @Query("""
+            SELECT m.dateMvt AS movementDate, SUM(m.quantity) AS totalQuantity
+            FROM StockMvt m
+            WHERE m.product.id = :productId
+              AND m.deleted = false
+              AND m.typeMvt = ali.ragab.saas_multi_tennant_app.entities.TypeMvt.OUT
+              AND (m.reason = ali.ragab.saas_multi_tennant_app.entities.MovementReason.SALE OR m.reason IS NULL)
+              AND m.dateMvt >= :fromDate
+              AND m.dateMvt <= :toDate
+            GROUP BY m.dateMvt
+            ORDER BY m.dateMvt ASC
+            """)
+    List<DailyDemandRow> aggregateDailySales(
+            @Param("productId") String productId,
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate);
+
+    interface DailyDemandRow {
+        LocalDate getMovementDate();
+        Long getTotalQuantity();
+    }
 }
